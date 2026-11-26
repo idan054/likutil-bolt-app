@@ -10,6 +10,8 @@ import type { DeliveryTaskResponse, ShipmentState } from '../../services/deliver
 import { useDeliveryCompanies } from '../../hooks/delivery/useDeliveryCompanies';
 import { OrderDetails } from '../../types/order';
 import { ShipmentActionsDialog } from './ShipmentActionsDialog';
+import { NegevPickupDialog } from './NegevPickupDialog';
+import { PackageOpen } from 'lucide-react';
 import { preferredSiteProvider, providerForSiteCarrier, siteBlockedProviders } from '../../utils/siteCarrier';
 
 
@@ -60,6 +62,7 @@ export const DeliverySelector: React.FC<DeliverySelectorProps> = ({
   const { customer, isLoading: isLoadingCustomer } = useCustomerDetails(customerId);
   const { companies } = useDeliveryCompanies();
   const [actionsProvider, setActionsProvider] = React.useState<string | null>(null);
+  const [pickupOpen, setPickupOpen] = React.useState(false);
   const { integrations, savedData } = useDeliveryIntegrations();
   
   // Create a set of connected provider IDs
@@ -112,6 +115,9 @@ export const DeliverySelector: React.FC<DeliverySelectorProps> = ({
   }, [isCreating, onSelect, onCheckShipment]);
   const companyShipments = shipments.filter(shipment => shipment.provider === actionsProvider && !shipment.cancelled);
   const actionsCompany = integrations.find(integration => integration.provider === actionsProvider);
+  // Pickup from the customer exists only in a Negev account the server manages.
+  const negevAccounts = integrations.filter(integration => integration.serverManaged && integration.isConnected);
+  const pickupCompany = negevAccounts.find(integration => integration.provider === 'negevExpress') ?? negevAccounts[0];
   const allShipmentsCancelled = shipments.length > 0 && shipments.every(shipment => shipment.cancelled);
   React.useEffect(() => {
     if (!isChecking && companyShipments.length === 0 && (!shipmentMessage || allShipmentsCancelled)) setActionsProvider(null);
@@ -125,6 +131,11 @@ export const DeliverySelector: React.FC<DeliverySelectorProps> = ({
           {companies.length == 1 ? translations.deliveryOptions.open : translations.deliveryOptions.title}
         </h3>
         <div className="flex items-center gap-2">
+          {pickupCompany && <div className="group relative">
+            <button type="button" onClick={() => setPickupOpen(true)} aria-label="איסוף מלקוח"
+              className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-slate-800"><PackageOpen size={18} aria-hidden="true" /></button>
+            <span role="tooltip" className="pointer-events-none absolute top-full left-0 z-10 mt-1 hidden whitespace-nowrap rounded-lg bg-slate-800 px-2 py-1 text-xs text-white group-hover:block group-focus-within:block">איסוף מלקוח</span>
+          </div>}
           <RoleBadge 
             role={customer?.role} 
             isVipMember={order.is_vip_member ?? customer?.is_vip_member}
@@ -155,6 +166,8 @@ export const DeliverySelector: React.FC<DeliverySelectorProps> = ({
         </div>
       )}
 
+      {pickupOpen && pickupCompany && <NegevPickupDialog key={`pickup:${order.id}`} order={order}
+        provider={pickupCompany.provider} companyName={pickupCompany.name} onClose={() => setPickupOpen(false)} />}
       {actionsProvider && actionsCompany && <ShipmentActionsDialog
         key={`actions:${order.id}:${actionsProvider}`} order={order} companyName={actionsCompany.name}
         shipments={companyShipments} isChecking={isChecking} isBusy={isCreating}

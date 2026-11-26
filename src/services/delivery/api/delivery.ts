@@ -150,3 +150,54 @@ export const createDeliveryTask = async (
     throw error;
   }
 };
+
+// Pickup from the customer (Negev). One request per order; the server refuses a second one.
+export interface NegevPickupState {
+  state: 'none' | 'creating' | 'created' | 'uncertain' | 'rejected';
+  message: string;
+  revision: string;
+  can_request: boolean;
+  can_retry: boolean;
+  pickup: null | {
+    negev_ref?: string; external_ref?: string; track_number?: string; negev_status_label?: string;
+    track_url?: string; contact?: string; phone?: string; address?: string; packages?: number | string;
+    note?: string; requested_at?: string;
+  };
+}
+
+const isPickupState = (data: unknown): data is NegevPickupState =>
+  Boolean(data) && typeof data === 'object' && typeof (data as NegevPickupState).state === 'string'
+  && typeof (data as NegevPickupState).can_request === 'boolean';
+
+const pickupUser = () => {
+  const userId = auth.currentUser?.uid;
+  if (!userId) throw new Error('יש להתחבר מחדש לליקוטיל.');
+  return userId;
+};
+
+export const getNegevPickup = async (orderId: string, provider: string): Promise<NegevPickupState> => {
+  const query = new URLSearchParams({ orderId, provider, userId: pickupUser() });
+  const failed = 'לא ניתן לבדוק כרגע אם קיימת בקשת איסוף. אפשר לנסות שוב.';
+  const response = await fetch(`${BASE_URL}/api/negev-pickup?${query}`, {
+    headers: await authHeaders(), cache: 'no-store', signal: AbortSignal.timeout(20_000),
+  }).catch(() => { throw new Error(failed); });
+  const data = await response.json().catch(() => null);
+  if (!response.ok || !isPickupState(data)) throw new Error(typeof data?.detail === 'string' ? data.detail : failed);
+  return data;
+};
+
+// Returns the saved state when the server refuses a duplicate, so the screen shows the existing request.
+export const requestNegevPickup = async (
+  request: DeliveryTaskRequest, provider: string, retryRevision?: string
+): Promise<{ state: NegevPickupState; duplicate: boolean }> => {
+  const query = new URLSearchParams({ provider, userId: pickupUser() });
+  if (retryRevision) query.set('retryRevision', retryRevision);
+  const unknown = 'לא התקבלה תשובה לבקשת האיסוף. לא ידוע אם נגב קיבלה אותה. לחצו על בדיקת מצב לפני ניסיון נוסף.';
+  const response = await fetch(`${BASE_URL}/api/negev-pickup?${query}`, {
+    method: 'POST', headers: await authHeaders(), body: JSON.stringify(request), signal: AbortSignal.timeout(90_000),
+  }).catch(() => { throw new Error(unknown); });
+  const data = await response.json().catch(() => null);
+  if (response.ok && isPickupState(data)) return { state: data, duplicate: false };
+  if (response.status === 409 && isPickupState(data?.detail)) return { state: data.detail, duplicate: true };
+  throw new Error(typeof data?.detail === 'string' ? data.detail : unknown);
+};
