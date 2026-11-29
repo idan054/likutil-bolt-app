@@ -80,6 +80,7 @@ export interface ShipmentState {
   blocked: boolean;
   message: string;
   error_code?: string | null;
+  negev_external_ref?: string | null;
   lookup_completed?: boolean;
   lookup_checked_at?: string;
   related_shipments?: ShipmentLookupCandidate[];

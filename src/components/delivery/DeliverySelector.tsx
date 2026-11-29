@@ -12,6 +12,8 @@ import { OrderDetails } from '../../types/order';
 import { ShipmentActionsDialog } from './ShipmentActionsDialog';
 import { NegevPickupDialog } from './NegevPickupDialog';
 import { PackageOpen } from 'lucide-react';
+import { auth } from '../../config/firebase';
+import { resolveNegevDispatch } from '../../services/delivery/api/delivery';
 import { preferredSiteProvider, providerForSiteCarrier, siteBlockedProviders } from '../../utils/siteCarrier';
 
 
@@ -177,6 +179,13 @@ export const DeliverySelector: React.FC<DeliverySelectorProps> = ({
           company_name: integrations.find(integration => integration.provider === candidate.provider)?.name ?? 'חברת המשלוחים הקודמת' }))}
         checkedAt={shipmentState?.lookup_checked_at}
         lookupCompleted={shipmentState?.lookup_completed && shipmentMessage === shipmentState.message}
+        negevExternalRef={shipmentState?.state === 'uncertain' ? shipmentState.negev_external_ref ?? undefined : undefined}
+        onResolveNegev={async choice => {
+          const userId = auth.currentUser?.uid;
+          if (!userId) throw new Error('יש להתחבר מחדש לליקוטיל.');
+          await resolveNegevDispatch(String(order.id), userId, shipmentState?.negev_external_ref ?? '', choice);
+          onCheckShipment();
+        }}
         onAdditional={() => { onRequestAdditional(); setActionsProvider(null); }}
         onCancelShipment={onCancelShipment} onCheck={onCheckShipment} onClose={() => setActionsProvider(null)}
       />}

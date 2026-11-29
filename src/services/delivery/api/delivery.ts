@@ -50,6 +50,22 @@ export const getShipmentState = async (orderId: string, userId: string): Promise
   return data;
 };
 
+// After the Negev portal was checked by a person: link the found shipment, or confirm that none exists.
+export const resolveNegevDispatch = async (
+  orderId: string, userId: string, externalRef: string, choice: { acceptedRef: string } | { noShipment: true }
+): Promise<ShipmentState> => {
+  const query = new URLSearchParams({ orderId, userId, externalRef });
+  if ('acceptedRef' in choice) query.set('acceptedRef', choice.acceptedRef); else query.set('noShipment', 'true');
+  const response = await fetch(`${BASE_URL}/api/negev-resolve?${query}`, {
+    method: 'POST', headers: await authHeaders(), signal: AbortSignal.timeout(45_000),
+  }).catch(() => { throw new Error('בעיית תקשורת. לא בוצע שינוי. אפשר לנסות שוב.'); });
+  const data = await response.json().catch(() => null);
+  if (!response.ok || !data || typeof data.blocked !== 'boolean') {
+    throw new Error(typeof data?.detail === 'string' ? data.detail : 'לא ניתן היה לעדכן את המשלוח.');
+  }
+  return data;
+};
+
 export const cancelDeliveryShipment = async (
   orderId: string, userId: string, shipment: DeliveryTaskResponse, revision: string
 ): Promise<ShipmentState> => {

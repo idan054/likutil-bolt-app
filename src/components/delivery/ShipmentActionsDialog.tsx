@@ -17,6 +17,8 @@ interface Props {
   relatedShipments?: ShipmentLookupCandidate[];
   checkedAt?: string;
   lookupCompleted?: boolean;
+  negevExternalRef?: string;
+  onResolveNegev?: (choice: { acceptedRef: string } | { noShipment: true }) => Promise<void>;
   onAdditional: () => void;
   onCancelShipment: (shipment: DeliveryTaskResponse) => Promise<boolean>;
   onCheck: () => void;
@@ -24,13 +26,23 @@ interface Props {
 }
 
 export function ShipmentActionsDialog({ order, companyName, shipments, isChecking, isBusy,
-  message, canRequestAdditional, resultUnknown, relatedShipments = [], checkedAt, lookupCompleted, onAdditional, onCancelShipment, onCheck, onClose }: Props) {
+  message, canRequestAdditional, resultUnknown, relatedShipments = [], checkedAt, lookupCompleted, negevExternalRef, onResolveNegev, onAdditional, onCancelShipment, onCheck, onClose }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const cancelling = useRef(false);
   const [selectedNumber, setSelectedNumber] = useState('');
   const [confirmCancel, setConfirmCancel] = useState(false);
   const [error, setError] = useState('');
   const [confirmAdditional, setConfirmAdditional] = useState(false);
+  const [neRef, setNeRef] = useState('');
+  const [confirmNone, setConfirmNone] = useState(false);
+  const [resolving, setResolving] = useState(false);
+  const resolve = async (choice: { acceptedRef: string } | { noShipment: true }) => {
+    if (!onResolveNegev || resolving) return;
+    setResolving(true); setError('');
+    try { await onResolveNegev(choice); setConfirmNone(false); setNeRef(''); }
+    catch (reason) { setError(reason instanceof Error ? reason.message : 'לא ניתן היה לעדכן את המשלוח.'); }
+    finally { setResolving(false); }
+  };
   const active = shipments.filter(shipment => !shipment.cancelled);
   const selected = active.find(shipment => String(shipment.track_number) === selectedNumber) ?? active[0];
   const busy = isBusy || isChecking;
@@ -90,6 +102,26 @@ export function ShipmentActionsDialog({ order, companyName, shipments, isCheckin
             {link?.type === 'url' && <a href={link.value} target="_blank" rel="noopener noreferrer" className="inline-block font-semibold text-blue-700 underline">פרטי משלוח</a>}
           </div>;
         })}
+        {negevExternalRef && onResolveNegev && <div className="space-y-3 rounded-xl border-2 border-amber-400 bg-amber-50 p-4 text-sm text-amber-950">
+          <h3 className="font-bold">בדקו בפורטל נגב אם המשלוח נוצר</h3>
+          <p>החיבור לנגב נפל באמצע ההפקה, ולא ידוע אם המשלוח נקלט. כדי לא ליצור משלוח כפול, ההפקה נעולה עד שתבדקו.</p>
+          <ol className="list-decimal space-y-1 pr-5">
+            <li>פתחו את הפורטל של נגב וחפשו את האסמכתה: <span dir="ltr" className="select-all font-mono font-semibold">{negevExternalRef}</span></li>
+            <li>יש משלוח? הדביקו כאן את המספר שלו (NE-…) והמדבקה תחזור להדפסה.</li>
+            <li>אין משלוח? אשרו, וההפקה תיפתח מחדש.</li>
+          </ol>
+          <div className="flex gap-2">
+            <input dir="ltr" value={neRef} onChange={event => setNeRef(event.target.value.trim().toUpperCase())} placeholder="NE-1234567"
+              aria-label="מספר משלוח נגב" className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white p-2 font-mono" />
+            <button onClick={() => void resolve({ acceptedRef: neRef })} disabled={busy || resolving || !/^NE-[0-9]+$/.test(neRef)}
+              className="rounded-lg bg-blue-600 px-3 py-2 font-semibold text-white disabled:opacity-50">{resolving ? 'מאמת…' : 'יש משלוח'}</button>
+          </div>
+          {confirmNone ? <div className="space-y-2 rounded-lg border border-red-200 bg-white p-3">
+            <p className="font-semibold text-red-800">בדקתם בפורטל והאסמכתה לא מופיעה?</p>
+            <button onClick={() => void resolve({ noShipment: true })} disabled={busy || resolving} className="rounded-lg bg-red-700 px-3 py-2 font-semibold text-white disabled:opacity-50">כן, אין משלוח. פתח הפקה</button>
+            <button onClick={() => setConfirmNone(false)} disabled={resolving} className="mr-2 rounded-lg border bg-white px-3 py-2">חזרה</button>
+          </div> : <button onClick={() => setConfirmNone(true)} disabled={busy || resolving} className="font-semibold text-red-800 underline disabled:opacity-50">אין משלוח בפורטל</button>}
+        </div>}
         {confirmAdditional ? <div className="space-y-3 rounded-xl border border-amber-200 bg-amber-50 p-4">
           <h3 className="font-bold">להפיק משלוח חדש?</h3>
           <p className="text-sm">ייתכן שכבר יש משלוח. החדש לא יבטל אותו.</p>
