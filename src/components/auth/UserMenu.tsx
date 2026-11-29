@@ -45,7 +45,7 @@ className="inline-flex items-center px-4 py-2 hover:text-blue-500 text-gray-500 
           href={`https://${storeUrl}`}
           target="_blank"
           rel="noopener noreferrer"
-          className="group flex items-center hover:opacity-80 transition-all duration-300"
+          className="group hidden sm:flex items-center hover:opacity-80 transition-all duration-300"
         >
           <div className="h-10 rounded-full border-2 border-gray-200 flex items-center justify-center overflow-hidden ml-1 hover:border-blue-500 transition-all duration-300 transform hover:scale-110">
             <span className="text-sm font-medium text-gray-700 truncate max-w-[150px] group-hover:text-blue-600 transition-colors pr-3">
@@ -62,7 +62,7 @@ className="inline-flex items-center px-4 py-2 hover:text-blue-500 text-gray-500 
 
 
       <a 
-        className="group flex items-center hover:opacity-80 transition-all duration-300"
+        className="group hidden sm:flex items-center hover:opacity-80 transition-all duration-300"
       >
         <div className="w-9.5 h-9.5 rounded-full border-2 border-gray-200 flex items-center justify-center overflow-hidden mr-1 hover:border-blue-500 transition-all duration-300 transform hover:scale-110">
 
