@@ -10,6 +10,8 @@ export interface PickingRoute {
   skuSeparator: RegExp;
   locationPattern: RegExp;
   layout?: WarehouseLayout;
+  /** The picking cart's compartments, for picking several orders in one walk. */
+  cart?: readonly { number: number; capacityKg: number }[];
 }
 
 export interface PickingLocation {

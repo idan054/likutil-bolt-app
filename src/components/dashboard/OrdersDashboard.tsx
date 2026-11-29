@@ -5,6 +5,7 @@ import { StatusFilter } from "./StatusFilter";
 import { useSettings } from "../../hooks/useSettings";
 import { OrdersList } from "./OrdersList";
 import { SuperOrderModal } from "../superOrder/SuperOrderModal";
+import { WavePickingModal } from "../superOrder/WavePickingModal";
 import { LoadingState } from "./states/LoadingState";
 import { EmptyState } from "./states/EmptyState";
 import { useAppState } from "../../hooks/useAppState";
@@ -13,7 +14,7 @@ import { useOrderSelection } from "./hooks/useOrderSelection";
 import { useVisitedOrders } from "../../hooks/useVisitedOrders";
 import { AppInfoStatus } from "../ui/AppInfoStatus";
 import { OrderDetails } from "../OrderDetails";
-import type { OrderDetails as OrderData } from "../../types/order";
+import type { OrderDetails as OrderData, OrderSummary } from "../../types/order";
 import { AnimatePresence, motion } from "framer-motion";
 import { analytics } from "../../services/analytics";
 import { isPickingStatus } from "../../services/orders/eligibility";
@@ -59,6 +60,15 @@ export const OrdersDashboard: React.FC = () => {
     clearSuperOrder,
     isLoading: isGeneratingSuperOrder,
   } = useSuperOrder();
+
+  // A store with a mapped warehouse and a picking cart picks in waves, one cart of orders per walk.
+  const pickingRoute = useMemo(() => getPickingRoute(settings), [settings]);
+  const cartRoute = pickingRoute?.cart?.length ? (pickingRoute as typeof pickingRoute & { cart: NonNullable<typeof pickingRoute.cart> }) : undefined;
+  const [waveOrders, setWaveOrders] = useState<OrderSummary[] | null>(null);
+  const startSuperOrder = useCallback((list: OrderSummary[]) => {
+    if (!cartRoute) return generateSuperOrder(list);
+    setWaveOrders(list.filter(order => !isCompleted(order.id.toString()) && isPickingStatus(order.status)));
+  }, [cartRoute, generateSuperOrder, isCompleted]);
 
   // Poll only the list view: replacing an open order could discard a draft or
   // close a shipment/printing flow. Returning to the list always refreshes it.
@@ -199,7 +209,7 @@ export const OrdersDashboard: React.FC = () => {
         <div className={isMobileDetailsVisible ? 'hidden md:block' : undefined}>
         <ProcessingOrdersCounter
           orders={orders}
-          onGenerateSuperOrder={generateSuperOrder}
+          onGenerateSuperOrder={startSuperOrder}
           isGenerating={isGeneratingSuperOrder}
           completedOrdersCount={completedOrdersCount}
           selectedStatus={selectedStatus}
@@ -329,6 +339,14 @@ export const OrdersDashboard: React.FC = () => {
       {renderContent()}
       {superOrderItems && (
         <SuperOrderModal items={superOrderItems} onClose={clearSuperOrder} />
+      )}
+      {waveOrders && cartRoute && (
+        <WavePickingModal
+          orders={waveOrders}
+          route={cartRoute}
+          storageKey={`likutil:wave:v1:${settings?.storeUrl ?? ""}`}
+          onClose={() => setWaveOrders(null)}
+        />
       )}
 
     </>
