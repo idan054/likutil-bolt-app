@@ -8,7 +8,8 @@ import { useSettings } from "./useSettings";
 import { OrderSummary, OrderDetails } from "../types/order";
 import { resetUserOneTimeToken } from "../services/auth/woo-auth";
 
-export const useAppState = (orderStatus?: string | null) => {
+/** `withOrders` false: the caller needs no order list, so no order request is sent. */
+export const useAppState = (orderStatus?: string | null, withOrders = true) => {
   const [user, loading] = useAuthState(auth);
   const {
     settings,
@@ -26,27 +27,22 @@ export const useAppState = (orderStatus?: string | null) => {
     error: ordersError,
     refetch: refetchOrders,
     cancelRefresh: cancelOrdersRefresh,
-  } = useProcessingOrders(orderStatus);
+  } = useProcessingOrders(orderStatus, withOrders);
 
   const [isInitialized, setIsInitialized] = useState(false);
   const initialFetchRef = useRef(false);
 
-  // Handle initialization and data fetching
+  // useProcessingOrders loads the list itself once settings exist; a second call here
+  // used to start a duplicate read of the whole queue.
   useEffect(() => {
     if (!loading) {
-      if (user && settings && !initialFetchRef.current) {
-        // Only fetch once during initialization
-        refetchOrders();
+      if (withOrders && user && settings && !initialFetchRef.current) {
         initialFetchRef.current = true;
-      
-
         resetUserOneTimeToken(user.uid);
       }
       setIsInitialized(true);
-
- 
     }
-  }, [user, loading, settings]); // Keep refetchOrders out to prevent loops
+  }, [user, loading, settings, withOrders]);
 
   const handleSettingsSave = useCallback(
     async (formData: UserSettings) => {

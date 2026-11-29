@@ -202,10 +202,10 @@ const RegularOrderDetails: React.FC<OrderDetailsProps> = ({
           stiffness: 300,
           damping: 30,
         }}
-        className="w-full max-w-4xl px-4 sm:px-4"
+        className="w-full max-w-4xl px-0 md:px-4"
       >
         <div
-          className={`rounded-lg shadow-lg p-4 sm:p-6 ${
+          className={`rounded-lg shadow-lg p-3 sm:p-6 ${
             isOtherPaymentProcessingOrder
               ? "bg-amber-50 border border-amber-200"
               : "bg-white"

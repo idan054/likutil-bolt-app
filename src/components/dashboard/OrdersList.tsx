@@ -42,7 +42,7 @@ export const OrdersList: React.FC<OrdersListProps> = ({
             exit={{ opacity: 0, y: -20 }}
             transition={{
               duration: 0.3,
-              delay: index * 0.1,
+              delay: Math.min(index, 5) * 0.04,
               ease: [0.4, 0, 0.2, 1]
             }}
           >

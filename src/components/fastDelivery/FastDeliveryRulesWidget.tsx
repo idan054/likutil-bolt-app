@@ -81,11 +81,11 @@ export const FastDeliveryRulesWidget: React.FC = () => {
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="fixed bottom-4 left-4 z-40 flex items-center gap-2 rounded-full bg-slate-900 text-white px-3 py-2 shadow-lg hover:bg-slate-800"
+        className="fixed bottom-4 left-4 z-40 flex items-center gap-2 rounded-full bg-slate-900 text-white p-3 sm:px-3 sm:py-2 shadow-lg hover:bg-slate-800"
         title="כללי משלוח להיום"
       >
         <Settings2 size={16} />
-        <span className="text-sm">כללי משלוח להיום</span>
+        <span className="hidden sm:inline text-sm">כללי משלוח להיום</span>
       </button>
 
       {open && (

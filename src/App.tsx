@@ -13,7 +13,7 @@ import createApp from '@shopify/app-bridge';
 import { getSessionToken } from '@shopify/app-bridge-utils';
 import { Redirect } from '@shopify/app-bridge/actions';
 
-export const APP_VERSION = '26.11.26 | Version 1.2.22';
+export const APP_VERSION = '29.11.26 | Version 1.2.23';
 
 // Check if we're in an embedded context (inside Shopify admin)
 const isEmbedded = window !== window.parent;
@@ -53,7 +53,7 @@ export async function fetchWithSessionToken(url: string, init: RequestInit = {})
 }
 
 export const App: React.FC = () => {
-  const { isInitialized, hasSettings, isLoading } = useAppState();
+  const { isInitialized, hasSettings, isLoading } = useAppState(undefined, false);
 
   if (isLoading && !isInitialized) {
     return (
@@ -75,7 +75,7 @@ export const App: React.FC = () => {
                 <Toaster position="top-left" />
                 <ServerOfflineIndicator />
                 <OfflineIndicator />
-                <div className="container mx-auto px-4 py-8">
+                <div className="container mx-auto px-2 sm:px-4 pt-3 sm:pt-8 pb-20 sm:pb-8">
                   <Header />
                   <OrdersDashboard />
                   <FastDeliveryRulesWidget />

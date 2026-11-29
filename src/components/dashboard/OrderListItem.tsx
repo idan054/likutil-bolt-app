@@ -1,7 +1,6 @@
 import React, { useEffect } from 'react';
 import { CheckCircle, Clock } from 'lucide-react';
 import { formatTimeAgo } from '../../utils/date';
-import { useCustomerDetails } from '../../hooks/useCustomerDetails';
 import type { OrderSummary } from '../../types/order';
 import { DeliveryTypeBadge } from '../ui/DeliveryTypeBadge';
 import { siteDeliveryType } from '../../utils/siteCarrier';
@@ -34,7 +33,6 @@ const RegularOrderListItem: React.FC<OrderListItemProps> = ({
   onPriorityChange,
   muteDeliveryBadge = false
 }) => {
-  const { customer, isLoading, refetch } = useCustomerDetails(order.customer_id);
   const { decision } = useOrderFastDeliveryDecision(order);
 
   // The site's routing decision, when there is one, says whether this order leaves with a same-day courier.
@@ -43,12 +41,6 @@ const RegularOrderListItem: React.FC<OrderListItemProps> = ({
   useEffect(() => {
     onPriorityChange(order.id, isFast);
   }, [order.id, isFast, onPriorityChange]);
-
-  useEffect(() => {
-    if (!customer && !isLoading) {
-      refetch();
-    }
-  }, [customer, isLoading, refetch]);
 
   const isSelected = order.id.toString() === selectedOrderId;
   const isOtherPayment = isOtherPaymentMethod(

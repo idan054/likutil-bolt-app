@@ -69,7 +69,8 @@ export const OrdersDashboard: React.FC = () => {
     }
     const refresh = () => {
       if (document.visibilityState === "visible" && navigator.onLine) {
-        void refetchOrders(true);
+        // Join a running read: restarting it on every focus event kept the list empty.
+        void refetchOrders("background");
       }
     };
     const interval = window.setInterval(refresh, 30_000);
@@ -194,6 +195,8 @@ export const OrdersDashboard: React.FC = () => {
 
     return (
       <div className="max-w-7xl mx-auto">
+        {/* On a phone the open order gets the whole screen. */}
+        <div className={isMobileDetailsVisible ? 'hidden md:block' : undefined}>
         <ProcessingOrdersCounter
           orders={orders}
           onGenerateSuperOrder={generateSuperOrder}
@@ -203,8 +206,8 @@ export const OrdersDashboard: React.FC = () => {
           loadedCount={orderPage.loadedCount}
           totalOrders={orderPage.total}
           isLoading={isLoading || orderPage.status !== selectedStatus}
-
         />
+        </div>
         {ordersError && (
           <div role="alert" className="mb-3 rounded-lg border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
             רשימת ההזמנות לא מעודכנת. {ordersError.message}
@@ -212,7 +215,7 @@ export const OrdersDashboard: React.FC = () => {
             {" אפשר ללחוץ על רענון ההזמנות או לרענן את העמוד."}
           </div>
         )}
-        <div className="flex flex-col md:flex-row gap-1 mt-6">
+        <div className={`flex flex-col md:flex-row gap-1 ${isMobileDetailsVisible ? "mt-0 md:mt-6" : "mt-6"}`}>
           <div id="orders-sidebar" className={`w-full md:w-1/4 mb-4 md:mb-0 ${isMobileDetailsVisible ? 'hidden md:block' : 'block'}`}>
             <div className="space-y-2 mb-2">
               <OrderSearch onSearch={handleSearchOrdered} onSearchStart={() => handleBackToList(false)}/>
@@ -256,7 +259,7 @@ export const OrdersDashboard: React.FC = () => {
                 onOpenParent={openAdditionParent}
               />
             ) : (
-              <div className="flex items-center justify-center h-[800px] bg-gray-50 rounded-lg border-2 border-dashed border-gray-300 mr-5">
+              <div className="flex items-center justify-center min-h-[320px] md:h-[800px] bg-gray-50 rounded-lg border-2 border-dashed border-gray-300 md:mr-5">
                 <div className="text-center p-8">
 
 <AnimatePresence mode="wait">

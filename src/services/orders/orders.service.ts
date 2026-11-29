@@ -16,6 +16,9 @@ const ITEMS_PER_PAGE = 15;
 // A picking queue is loaded whole, so that same-day orders can be sorted ahead of every other order in it.
 const QUEUE_PAGE_SIZE = 50;
 const QUEUE_MAX_PAGES = 2;
+// The queue head loads as small parallel pages so the first orders show at once.
+const QUEUE_HEAD_SIZE = 5;
+const QUEUE_HEAD_PAGES = 4;
 const CACHE_EXPIRATION = 30 * 1000;
 const STATUSES_CACHE_DURATION = 5 * 60 * 1000; // 5 minutes
 
@@ -545,7 +548,12 @@ export const getFilteredOrdersPage = async (
   status: string | null,
   metadataConfigs?: MetadataConfig[],
   order_number?: string | null,
-  requestOptions: { forceRefresh?: boolean; signal?: AbortSignal } = {},
+  requestOptions: {
+    forceRefresh?: boolean;
+    signal?: AbortSignal;
+    /** Called with every longer prefix of the queue as it arrives (Woo queue only). */
+    onProgress?: (page: OrdersPage) => void;
+  } = {},
 ): Promise<OrdersPage> => {
   const config = getApiConfig();
   const platform = config.platform;
@@ -607,9 +615,88 @@ export const getFilteredOrdersPage = async (
     let scanned = 0;
     const eligibleOrders: OrderSummary[] = [];
     const seen = new Set<number>();
+    const accept = (rawOrder: any) => {
+      if (getOrderBlockReason(rawOrder, platform) && !(platform === "woo" && ((status === "s3-addition" && parseLinkedAddition(rawOrder.s3_addition)) || rawOrder.s3_addition_hold === true))) {
+        excluded = true;
+        return;
+      }
+      if (!seen.has(rawOrder.id)) {
+        seen.add(rawOrder.id);
+        eligibleOrders.push(mapOrder(rawOrder, platform) as OrderSummary);
+      }
+    };
+    const withMetadata = (list: OrderSummary[]) => metadataConfigs?.length
+      ? processMultiOrdersMetadata(list, metadataConfigs, platform)
+      : list;
+
+    if (isWholeQueue) {
+      // Every order carries full product objects (~200KB each), so one big page
+      // takes seconds. Small parallel pages show the head of the queue quickly.
+      const readChunk = async (perPage: number, extra: Record<string, string>) => {
+        const chunkParams = new URLSearchParams(params);
+        chunkParams.set("per_page", String(perPage));
+        for (const [key, value] of Object.entries(extra)) chunkParams.set(key, value);
+        let total: number | null = null;
+        const rows = await apiClient<any>({
+          method: "GET",
+          path: `${PLATFORM_ENDPOINTS[platform].orders}?${chunkParams.toString()}`,
+          signal: requestOptions.signal,
+          cache: "no-store",
+          onResponse: ({ headers }) => {
+            const value = headers.get("X-WP-Total");
+            if (value !== null && /^\d+$/.test(value)) total = Number(value);
+          },
+        });
+        if (!Array.isArray(rows)) {
+          throw new Error("לא התקבלה רשימת הזמנות תקינה מהחנות. יש לנסות לרענן שוב.");
+        }
+        return { rows, total, full: rows.length === perPage };
+      };
+      type Chunk = Awaited<ReturnType<typeof readChunk>>;
+      const results: (Chunk | undefined)[] = [];
+      let applied = 0;
+      const pages = Array.from({ length: QUEUE_HEAD_PAGES }, (_, index) =>
+        readChunk(QUEUE_HEAD_SIZE, { page: String(index + 1) }));
+      const head = QUEUE_HEAD_PAGES * QUEUE_HEAD_SIZE;
+      const tail = pages[0].then((first) => first.total !== null && first.total > head
+        ? readChunk(Math.min(wanted, first.total) - head, { offset: String(head) })
+        : { rows: [], total: first.total, full: false });
+      const chunks = [...pages, tail];
+      const applyReady = () => {
+        const before = eligibleOrders.length;
+        while (applied < chunks.length && results[applied]) {
+          const chunk = results[applied]!;
+          if (chunk.total !== null) responseTotal = chunk.total;
+          scanned += chunk.rows.length;
+          chunk.rows.forEach(accept);
+          applied++;
+        }
+        if (eligibleOrders.length > before && applied < chunks.length) {
+          requestOptions.onProgress?.({
+            orders: withMetadata(eligibleOrders.slice(0, wanted)),
+            total: excluded ? null : responseTotal,
+            status,
+          });
+        }
+      };
+      await Promise.all(chunks.map((chunk, index) => chunk.then((value) => {
+        results[index] = value;
+        applyReady();
+      })));
+      const lastFull = results.slice(0, QUEUE_HEAD_PAGES).every((chunk) => chunk!.full);
+      hasMore = responseTotal === null ? lastFull : scanned < responseTotal;
+      if (!eligibleOrders.length && hasMore) {
+        throw new Error("הבדיקה טרם הגיעה להזמנות מאושרות. בחרו בסינון בטיפול כדי לטעון את תור הליקוט.");
+      }
+      return {
+        orders: withMetadata(eligibleOrders.slice(0, wanted)),
+        total: !hasMore ? eligibleOrders.length : (!excluded ? responseTotal : null),
+        status,
+      };
+    }
     // Filtering only page one can falsely report an empty warehouse queue.
     // Woo supports page pagination; bound reads and never report a partial scan as empty.
-    const maxPages = isWholeQueue ? QUEUE_MAX_PAGES : platform === "woo" ? 5 : 1;
+    const maxPages = platform === "woo" ? 5 : 1;
     for (let page = 1; page <= maxPages && hasMore && eligibleOrders.length < wanted; page++) {
       if (page > 1) params.set("page", String(page));
       const response = await apiClient<any>({
@@ -634,16 +721,7 @@ export const getFilteredOrdersPage = async (
       }
       scanned += rawOrders.length;
       hasMore = rawOrders.length === pageSize && (responseTotal === null || scanned < responseTotal);
-      for (const rawOrder of rawOrders) {
-        if (getOrderBlockReason(rawOrder, platform) && !(platform === "woo" && ((status === "s3-addition" && parseLinkedAddition(rawOrder.s3_addition)) || rawOrder.s3_addition_hold === true))) {
-          excluded = true;
-          continue;
-        }
-        if (!seen.has(rawOrder.id)) {
-          seen.add(rawOrder.id);
-          eligibleOrders.push(mapOrder(rawOrder, platform) as OrderSummary);
-        }
-      }
+      rawOrders.forEach(accept);
     }
     if (!eligibleOrders.length && hasMore) {
       throw new Error("הבדיקה טרם הגיעה להזמנות מאושרות. בחרו בסינון בטיפול כדי לטעון את תור הליקוט.");
@@ -656,9 +734,7 @@ export const getFilteredOrdersPage = async (
       }`
     );
 
-    const mappedOrders = metadataConfigs?.length
-      ? processMultiOrdersMetadata(orders, metadataConfigs, platform)
-      : orders;
+    const mappedOrders = withMetadata(orders);
     return {
       orders: mappedOrders,
       total: !hasMore ? eligibleOrders.length :

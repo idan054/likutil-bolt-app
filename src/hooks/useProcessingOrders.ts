@@ -7,10 +7,16 @@ import { useGetFirebaseMetadata } from "./useGetFirebaseMetadata";
 const CACHE_DURATION = 30 * 1000;
 const REQUEST_TIMEOUT = 20 * 1000;
 
-export const useProcessingOrders = (selectedStatus?: string | null) => {
+/**
+ * `force`: true = a user action, supersedes a running read;
+ * "background" = periodic/focus refresh, joins a running read instead of restarting it.
+ */
+export type OrdersFetchMode = boolean | "background";
+
+export const useProcessingOrders = (selectedStatus?: string | null, enabled = true) => {
   const { settings, user } = useSettings();
   const { options } = useGetFirebaseMetadata();
-  const scope = settings ? JSON.stringify([
+  const scope = enabled && settings ? JSON.stringify([
     user?.uid, settings.authType, settings.storeUrl, settings.myShopifyUrl,
   ]) : null;
   const scopeRef = useRef(scope);
@@ -25,7 +31,7 @@ export const useProcessingOrders = (selectedStatus?: string | null) => {
   const [orderPage, setOrderPage] = useState<Pick<OrdersPage, "total" | "status"> & { loadedCount: number }>({
     total: null, status: null, loadedCount: 0,
   });
-  const [isLoading, setIsLoading] = useState(true);
+  const [isLoading, setIsLoading] = useState(enabled);
   const [isRefetching, setIsRefetching] = useState(false);
   const [error, setError] = useState<Error | null>(null);
   const ordersRef = useRef<OrderSummary[]>([]);
@@ -53,13 +59,13 @@ export const useProcessingOrders = (selectedStatus?: string | null) => {
     setError(null);
   }, [setOrders]);
 
-  const fetchOrders = useCallback(async (force = false) => {
+  const fetchOrders = useCallback(async (force: OrdersFetchMode = false) => {
     if (!scope || !isMountedRef.current) {
       setIsLoading(false);
       setIsRefetching(false);
       return;
     }
-    if (!force && abortControllerRef.current) return;
+    if (force !== true && abortControllerRef.current) return;
     if (!force && lastFetchedRef.current !== null &&
         Date.now() - lastFetchedRef.current < CACHE_DURATION) return ordersRef.current;
 
@@ -81,6 +87,15 @@ export const useProcessingOrders = (selectedStatus?: string | null) => {
       const data = await getFilteredOrdersPage(selectedStatus === undefined ? "init" : selectedStatus, metadataConfigs, undefined, {
         forceRefresh: true,
         signal: controller.signal,
+        // Show the head of the queue as soon as it arrives, only while the list is
+        // still empty: a refresh keeps the full old list until the new one is complete.
+        onProgress: isInitialFetch ? (page) => {
+          if (!isCurrent() || controller.signal.aborted) return;
+          setOrders(page.orders);
+          setOrderPage({ total: page.total, status: page.status, loadedCount: page.orders.length });
+          setIsLoading(false);
+          setIsRefetching(true);
+        } : undefined,
       });
       if (!isCurrent() || controller.signal.aborted) return;
       applyOrderPage(data);
@@ -99,7 +114,7 @@ export const useProcessingOrders = (selectedStatus?: string | null) => {
         setIsRefetching(false);
       }
     }
-  }, [scope, selectedStatus, metadataConfigs, applyOrderPage]);
+  }, [scope, selectedStatus, metadataConfigs, applyOrderPage, setOrders]);
 
   useEffect(() => {
     isMountedRef.current = true;

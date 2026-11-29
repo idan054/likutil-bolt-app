@@ -14,7 +14,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   initialData,
   onClose,
 }) => {
-  const { handleSettingsSave } = useAppState();
+  const { handleSettingsSave } = useAppState(undefined, false);
 
   const handleSave = async (data: SettingsFormData) => {
     const success = await handleSettingsSave(data);

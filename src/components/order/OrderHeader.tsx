@@ -43,7 +43,7 @@ export const OrderHeader: React.FC<OrderHeaderProps> = ({
 
   return (
     <div className="border-b pb-4 mb-4">
-      <div className="flex justify-between items-center mb-2">
+      <div className="flex flex-wrap justify-between items-center gap-2 mb-2">
 
         <div  className="md:hidden">
         <button
@@ -51,7 +51,7 @@ export const OrderHeader: React.FC<OrderHeaderProps> = ({
           className="flex items-center gap-2 text-gray-600 hover:text-blue-600 transition-colors"
         >
           <ArrowRight size={20}/>
-          <span>חזור להזמנות</span>
+          <span className="whitespace-nowrap">חזור להזמנות</span>
         </button>
         </div>
  
@@ -61,7 +61,7 @@ export const OrderHeader: React.FC<OrderHeaderProps> = ({
         </h2>
 
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center justify-end gap-2">
           <div className="flex flex-col items-stretch gap-1">
             <RoleBadge 
               role={customer?.role} 
@@ -88,8 +88,8 @@ export const OrderHeader: React.FC<OrderHeaderProps> = ({
 
       </div>
 
-      <h2 className="text-2xl md:hidden">
-  <span className="font-bold">{translations.orderNumber} #{id}</span>
+      <h2 className="text-xl leading-snug md:hidden">
+  <span className="font-bold">{translations.orderNumber} #{order_number ?? id}</span>
    {billingDetails?.first_name && <span className="font-normal"> {billingDetails.first_name} {billingDetails.last_name}</span>}
 </h2>
 
