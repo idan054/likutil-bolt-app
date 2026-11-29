@@ -135,7 +135,7 @@ export const WavePickingModal: React.FC<WavePickingModalProps> = ({ orders, rout
             )}
           </div>
           <div className="flex items-center">
-            {state.last && (
+            {(
               <button
                 onClick={() => setShowLast(value => !value)}
                 className={`p-2 rounded-lg ${showLast ? "bg-blue-50 text-blue-700" : "text-gray-500 hover:bg-gray-100"}`}
@@ -158,6 +158,9 @@ export const WavePickingModal: React.FC<WavePickingModalProps> = ({ orders, rout
         )}
 
         <div className="flex-1 overflow-y-auto p-4">
+          {showLast && !state.last && (
+            <div className="text-center text-gray-500 py-10">עוד לא נאסף גל במכשיר הזה</div>
+          )}
           {showLast && state.last && (
             <div className="rounded-lg border border-gray-200">
               <div className="px-3 py-2 border-b bg-gray-50 text-sm text-gray-600 rounded-t-lg">הגל הקודם · {state.last.at}</div>
