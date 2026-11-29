@@ -6,18 +6,24 @@ import { buildPickingWave, type CartCell, type PickingWave } from "../../utils/p
 
 type Mark = "picked" | "missing";
 
-/** A wave already taken off the cart: which order went into which compartment. */
+type CellRecord = { cell: number; orderId: number; orderNumber: number };
+
+/** A wave taken off the cart: which order went into which compartment. */
 interface DoneWave {
   at: string;
-  cells: { cell: number; orderId: number; orderNumber: number }[];
+  cells: CellRecord[];
 }
 
 interface SavedWave {
   orderIds: number[];
+  /** The compartments of the wave on the cart, kept so they survive the orders leaving the waiting list. */
+  cells?: CellRecord[];
   index: number;
   started: boolean;
   marks: Record<string, Mark>;
-  done: { date: string; ids: number[]; waves?: DoneWave[] };
+  done: { date: string; ids: number[] };
+  /** The previous wave, for packing after the cart came back. */
+  last?: DoneWave;
 }
 
 interface WavePickingModalProps {
@@ -42,6 +48,12 @@ const writeSaved = (key: string, value: SavedWave) => {
   try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* progress stays in memory */ }
 };
 
+const nowTime = () => new Date().toLocaleTimeString("he-IL", { hour: "2-digit", minute: "2-digit" });
+
+// Waves saved before compartments were recorded kept their orders in compartment order (1, 2, 3...).
+const cellsOf = (saved: SavedWave): CellRecord[] =>
+  saved.cells ?? saved.orderIds.map((orderId, index) => ({ cell: index + 1, orderId, orderNumber: orderId }));
+
 const customerName = (order: OrderSummary) =>
   [order.billing?.first_name, order.billing?.last_name].filter(Boolean).join(" ");
 
@@ -52,7 +64,10 @@ export const WavePickingModal: React.FC<WavePickingModalProps> = ({ orders, rout
     const byId = new Map(orders.map(order => [order.id, order]));
     // Resume a wave in progress only while all its orders are still waiting.
     if (saved?.orderIds.length && saved.orderIds.every(id => byId.has(id))) return { ...saved, done };
-    return { orderIds: [], index: 0, started: false, marks: {}, done };
+    // A picked wave whose orders moved on (packed, shipped) becomes the previous wave instead of being lost.
+    const last = saved?.started && saved.orderIds.length ? { at: nowTime(), cells: cellsOf(saved) } : saved?.last;
+    const ids = saved?.started ? [...done.ids, ...saved.orderIds] : done.ids;
+    return { orderIds: [], index: 0, started: false, marks: {}, done: { date: done.date, ids }, last };
   });
 
   const wave: PickingWave = useMemo(() => {
@@ -69,7 +84,11 @@ export const WavePickingModal: React.FC<WavePickingModalProps> = ({ orders, rout
 
   useEffect(() => {
     if (!state.orderIds.length && wave.cells.length) {
-      setState(prev => ({ ...prev, orderIds: wave.cells.map(entry => entry.order.id) }));
+      setState(prev => ({
+        ...prev,
+        orderIds: wave.cells.map(entry => entry.order.id),
+        cells: wave.cells.map(({ cell, order }) => ({ cell: cell.number, orderId: order.id, orderNumber: order.order_number ?? order.id })),
+      }));
     }
   }, [state.orderIds.length, wave.cells]);
 
@@ -88,31 +107,16 @@ export const WavePickingModal: React.FC<WavePickingModalProps> = ({ orders, rout
     });
   };
 
-  const [showHistory, setShowHistory] = useState(false);
-  const doneWaves = state.done.waves ?? [];
-  // Orders closed by the version that did not record compartments. Each wave kept its orders in compartment
-  // order (1, 2, 3...), so groups of a full cart give back the compartments as long as every wave was full.
-  const recorded = new Set(doneWaves.flatMap(entry => entry.cells.map(cell => cell.orderId)));
-  const unrecorded = state.done.ids.filter(id => !recorded.has(id));
-  const unrecordedWaves = Array.from({ length: Math.ceil(unrecorded.length / route.cart.length) },
-    (_, index) => unrecorded.slice(index * route.cart.length, (index + 1) * route.cart.length));
-  const orderNumberOf = (id: number) => orders.find(order => order.id === id)?.order_number ?? id;
+  const [showLast, setShowLast] = useState(false);
 
   const nextWave = () => {
-    const record: DoneWave = {
-      at: new Date().toLocaleTimeString("he-IL", { hour: "2-digit", minute: "2-digit" }),
-      cells: wave.cells.map(({ cell, order }) => ({ cell: cell.number, orderId: order.id, orderNumber: order.order_number ?? order.id })),
-    };
     setState(prev => ({
       orderIds: [],
       index: 0,
       started: false,
       marks: {},
-      done: {
-        date: today(),
-        ids: [...prev.done.ids, ...prev.orderIds],
-        waves: [...(prev.done.waves ?? []), record],
-      },
+      done: { date: today(), ids: [...prev.done.ids, ...prev.orderIds] },
+      last: { at: nowTime(), cells: cellsOf(prev) },
     }));
   };
 
@@ -131,13 +135,14 @@ export const WavePickingModal: React.FC<WavePickingModalProps> = ({ orders, rout
             )}
           </div>
           <div className="flex items-center">
-            {(doneWaves.length > 0 || unrecorded.length > 0) && (
+            {state.last && (
               <button
-                onClick={() => setShowHistory(value => !value)}
-                className={`flex items-center gap-1 px-3 py-2 rounded-lg text-sm ${showHistory ? "bg-blue-50 text-blue-700" : "text-gray-600 hover:bg-gray-100"}`}
+                onClick={() => setShowLast(value => !value)}
+                className={`p-2 rounded-lg ${showLast ? "bg-blue-50 text-blue-700" : "text-gray-500 hover:bg-gray-100"}`}
+                aria-label="הגל הקודם"
+                title="הגל הקודם"
               >
-                <History size={18} />
-                גלים קודמים
+                <History size={22} />
               </button>
             )}
             <button onClick={onClose} className="text-gray-400 hover:text-gray-600 p-2" aria-label="סגור">
@@ -153,41 +158,19 @@ export const WavePickingModal: React.FC<WavePickingModalProps> = ({ orders, rout
         )}
 
         <div className="flex-1 overflow-y-auto p-4">
-          {showHistory && (
-            <div className="space-y-4">
-              {[...doneWaves].reverse().map((entry, index) => (
-                <div key={`${entry.at}-${index}`} className="rounded-lg border border-gray-200">
-                  <div className="px-3 py-2 border-b bg-gray-50 text-sm text-gray-600 rounded-t-lg">
-                    גל {doneWaves.length - index} · {entry.at}
-                  </div>
-                  {entry.cells.map(cell => (
-                    <div key={cell.cell} className="flex items-center gap-4 px-3 py-2 border-b last:border-b-0">
-                      <div className="w-10 h-10 rounded-lg bg-blue-600 text-white text-xl font-bold flex items-center justify-center">{cell.cell}</div>
-                      <div className="text-lg font-semibold">הזמנה #{cell.orderNumber}</div>
-                    </div>
-                  ))}
+          {showLast && state.last && (
+            <div className="rounded-lg border border-gray-200">
+              <div className="px-3 py-2 border-b bg-gray-50 text-sm text-gray-600 rounded-t-lg">הגל הקודם · {state.last.at}</div>
+              {state.last.cells.map(cell => (
+                <div key={cell.cell} className="flex items-center gap-4 px-3 py-2 border-b last:border-b-0">
+                  <div className="w-10 h-10 rounded-lg bg-blue-600 text-white text-xl font-bold flex items-center justify-center">{cell.cell}</div>
+                  <div className="text-lg font-semibold">הזמנה #{cell.orderNumber}</div>
                 </div>
               ))}
-              {unrecordedWaves.map((ids, index) => (
-                <div key={`old-${index}`} className="rounded-lg border border-amber-200">
-                  <div className="px-3 py-2 border-b bg-amber-50 text-sm text-amber-800 rounded-t-lg">
-                    נאסף לפני שהתאים נרשמו · לפי סדר הגל
-                  </div>
-                  {ids.map((id, position) => (
-                    <div key={id} className="flex items-center gap-4 px-3 py-2 border-b last:border-b-0">
-                      <div className="w-10 h-10 rounded-lg bg-amber-500 text-white text-xl font-bold flex items-center justify-center">{position + 1}</div>
-                      <div className="text-lg font-semibold">הזמנה #{orderNumberOf(id)}</div>
-                    </div>
-                  ))}
-                </div>
-              ))}
-              {unrecorded.length > route.cart.length && (
-                <p className="text-xs text-amber-800">המספרים בכתום נכונים כשכל גל קודם היה מלא ({route.cart.length} הזמנות).</p>
-              )}
             </div>
           )}
 
-          {!showHistory && !wave.cells.length && (
+          {!showLast && !wave.cells.length && (
             <div className="text-center py-10 text-gray-600">
               <p className="text-lg font-medium">אין הזמנות לליקוט מרוכז</p>
               {wave.oversize.length > 0 && (
@@ -196,7 +179,7 @@ export const WavePickingModal: React.FC<WavePickingModalProps> = ({ orders, rout
             </div>
           )}
 
-          {!showHistory && wave.cells.length > 0 && !state.started && (
+          {!showLast && wave.cells.length > 0 && !state.started && (
             <div className="space-y-3">
               <p className="text-gray-700">סמן את התאים בעגלה לפני שיוצאים:</p>
               {wave.cells.map(({ cell, order, loadKg }) => (
@@ -224,7 +207,7 @@ export const WavePickingModal: React.FC<WavePickingModalProps> = ({ orders, rout
             </div>
           )}
 
-          {!showHistory && state.started && !finished && stop && (
+          {!showLast && state.started && !finished && stop && (
             <div className="flex flex-col items-center text-center gap-4">
               <div className="flex items-center gap-2 text-5xl font-bold tracking-wide text-gray-900" dir="ltr">
                 <MapPin className="text-blue-600" size={36} />
@@ -255,7 +238,7 @@ export const WavePickingModal: React.FC<WavePickingModalProps> = ({ orders, rout
             </div>
           )}
 
-          {!showHistory && finished && (
+          {!showLast && finished && (
             <div className="space-y-3">
               <p className="text-lg font-semibold">הגל נאסף. לאריזה:</p>
               {wave.cells.map(({ cell, order }) => {
@@ -280,12 +263,12 @@ export const WavePickingModal: React.FC<WavePickingModalProps> = ({ orders, rout
         </div>
 
         <div className="p-4 border-t bg-gray-50 flex gap-3 flex-shrink-0 sm:rounded-b-lg">
-          {showHistory && (
-            <button onClick={() => setShowHistory(false)} className="flex-1 py-3 rounded-lg border border-gray-300 text-gray-700 text-lg">
+          {showLast && (
+            <button onClick={() => setShowLast(false)} className="flex-1 py-3 rounded-lg border border-gray-300 text-gray-700 text-lg">
               חזרה לליקוט
             </button>
           )}
-          {!showHistory && wave.cells.length > 0 && !state.started && (
+          {!showLast && wave.cells.length > 0 && !state.started && (
             <button
               onClick={() => setState(prev => ({ ...prev, started: true, index: 0 }))}
               disabled={!stops.length}
@@ -294,7 +277,7 @@ export const WavePickingModal: React.FC<WavePickingModalProps> = ({ orders, rout
               התחל ליקוט
             </button>
           )}
-          {!showHistory && state.started && !finished && (
+          {!showLast && state.started && !finished && (
             <>
               <button
                 onClick={() => setState(prev => ({ ...prev, index: Math.max(0, prev.index - 1) }))}
@@ -312,7 +295,7 @@ export const WavePickingModal: React.FC<WavePickingModalProps> = ({ orders, rout
               </button>
             </>
           )}
-          {!showHistory && finished && (
+          {!showLast && finished && (
             <>
               <button
                 onClick={() => setState(prev => ({ ...prev, index: Math.max(0, stops.length - 1) }))}
@@ -325,7 +308,7 @@ export const WavePickingModal: React.FC<WavePickingModalProps> = ({ orders, rout
               </button>
             </>
           )}
-          {!showHistory && !wave.cells.length && (
+          {!showLast && !wave.cells.length && (
             <button onClick={onClose} className="flex-1 py-3 rounded-lg border border-gray-300 text-gray-700">סגור</button>
           )}
         </div>
