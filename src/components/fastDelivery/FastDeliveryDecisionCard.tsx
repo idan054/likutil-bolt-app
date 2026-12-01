@@ -22,7 +22,9 @@ const CarrierTracking: React.FC<{ shipments: DeliveryTaskResponse[] }> = ({ ship
     <div className="flex flex-col items-end gap-2 text-left">
       {live.map((s) => {
         const carrier = CARRIERS[s.provider] ?? "חברת המשלוחים";
-        const link = safeLink(s.track_url);
+        const tracking = safeLink(s.track_url);
+        // No tracking page from the carrier: fall back to the shipment's own page/label there.
+        const link = tracking || safeLink(s.print_label);
         return (
           <div key={`${s.provider}:${s.track_number}`} className="flex flex-col items-end gap-1">
             <div className="text-sm text-slate-500">מספר משלוח ב{carrier}</div>
@@ -36,9 +38,9 @@ const CarrierTracking: React.FC<{ shipments: DeliveryTaskResponse[] }> = ({ ship
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1 rounded-full border border-blue-200 bg-blue-50 px-3 py-1 text-sm font-semibold text-blue-700 hover:bg-blue-100"
-                  title={`עמוד המעקב של המשלוח ב${carrier}`}
+                  title={tracking ? `עמוד המעקב של המשלוח ב${carrier}` : `פרטי המשלוח ב${carrier}`}
                 >
-                  מעקב משלוח
+                  {tracking ? "מעקב משלוח" : "פרטי המשלוח"}
                   <ExternalLink size={14} aria-hidden="true" />
                 </a>
               )}
