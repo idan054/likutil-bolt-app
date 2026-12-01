@@ -6,14 +6,9 @@ import type { DeliveryTaskResponse } from "../../services/delivery/types";
 
 const CARRIERS: Record<string, string> = { negevExpress: "נגב", negevTovala: "נגב", mahirLi: "מהיר לי", zipGo: "זיפגו" };
 
-// Negev's older shipments live only in its portal, which is served over http and has no tracking token.
-const HTTP_CARRIER_HOSTS = new Set(["crm.negevdelivery.co.il"]);
-
 const safeLink = (value?: string) => {
   try {
-    if (!value) return "";
-    const url = new URL(value);
-    return url.protocol === "https:" || (url.protocol === "http:" && HTTP_CARRIER_HOSTS.has(url.hostname)) ? value : "";
+    return value && new URL(value).protocol === "https:" ? value : "";
   } catch {
     return "";
   }
