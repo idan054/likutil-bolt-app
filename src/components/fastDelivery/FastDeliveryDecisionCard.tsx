@@ -1,7 +1,55 @@
 import React, { useMemo, useState } from "react";
-import { Pencil, AlertTriangle, RefreshCcw } from "lucide-react";
+import { Pencil, AlertTriangle, RefreshCcw, ExternalLink } from "lucide-react";
 import type { OrderDetails } from "../../types/order";
 import { useOrderFastDeliveryDecision } from "../../hooks/useOrderFastDeliveryDecision";
+import type { DeliveryTaskResponse } from "../../services/delivery/types";
+
+const CARRIERS: Record<string, string> = { negevExpress: "נגב", negevTovala: "נגב", mahirLi: "מהיר לי", zipGo: "זיפגו" };
+
+const safeLink = (value?: string) => {
+  try {
+    return value && new URL(value).protocol === "https:" ? value : "";
+  } catch {
+    return "";
+  }
+};
+
+/** The carrier's shipment number and a direct link to that shipment on the carrier's site. */
+const CarrierTracking: React.FC<{ shipments: DeliveryTaskResponse[] }> = ({ shipments }) => {
+  const live = shipments.filter((s) => !s.cancelled && s.track_number && String(s.track_number).replace(/0/g, ""));
+  if (!live.length) return null;
+  return (
+    <div className="flex flex-col items-end gap-2 text-left">
+      {live.map((s) => {
+        const carrier = CARRIERS[s.provider] ?? "חברת המשלוחים";
+        const link = safeLink(s.track_url);
+        return (
+          <div key={`${s.provider}:${s.track_number}`} className="flex flex-col items-end gap-1">
+            <div className="text-sm text-slate-500">מספר משלוח ב{carrier}</div>
+            <div className="flex items-center gap-2">
+              <span dir="ltr" className="font-mono text-base font-semibold text-slate-900 select-all">
+                {s.track_number}
+              </span>
+              {link && (
+                <a
+                  href={link}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 rounded-full border border-blue-200 bg-blue-50 px-3 py-1 text-sm font-semibold text-blue-700 hover:bg-blue-100"
+                  title={`עמוד המעקב של המשלוח ב${carrier}`}
+                >
+                  מעקב משלוח
+                  <ExternalLink size={14} aria-hidden="true" />
+                </a>
+              )}
+            </div>
+            {s.negev_status_label && <div className="text-xs text-slate-500">{s.negev_status_label}</div>}
+          </div>
+        );
+      })}
+    </div>
+  );
+};
 
 const badgeClasses = (type: "fast" | "regular" | "needs_review") => {
   switch (type) {
@@ -14,7 +62,10 @@ const badgeClasses = (type: "fast" | "regular" | "needs_review") => {
   }
 };
 
-export const FastDeliveryDecisionCard: React.FC<{ order: OrderDetails }> = ({ order }) => {
+export const FastDeliveryDecisionCard: React.FC<{ order: OrderDetails; shipments?: DeliveryTaskResponse[] }> = ({
+  order,
+  shipments = [],
+}) => {
   const { decision, isLoading, decisionError, autoDecideIfNeeded, manualOverride, retryWooSync } =
     useOrderFastDeliveryDecision(order);
 
@@ -95,6 +146,8 @@ export const FastDeliveryDecisionCard: React.FC<{ order: OrderDetails }> = ({ or
           )}
         </div>
 
+        <div className="flex flex-col items-end gap-3">
+        <CarrierTracking shipments={shipments} />
         {decision?.wooSyncError && (
           <div className="flex items-center gap-2 text-amber-700">
             <AlertTriangle size={18} />
@@ -113,6 +166,7 @@ export const FastDeliveryDecisionCard: React.FC<{ order: OrderDetails }> = ({ or
             </div>
           </div>
         )}
+        </div>
       </div>
 
       {pickerOpen && (

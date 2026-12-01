@@ -242,7 +242,7 @@ const RegularOrderDetails: React.FC<OrderDetailsProps> = ({
               </button>
             </div>
           )}
-          <FastDeliveryDecisionCard order={order} />
+          <FastDeliveryDecisionCard order={order} shipments={previousShipments} />
 
           <CustomerNote note={order.customer_note} />
 

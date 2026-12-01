@@ -50,6 +50,9 @@ export interface DeliveryTaskResponse {
   negev_custom_label?: boolean;
   delivery_pending?: boolean;
   negev_status?: string;
+  negev_status_label?: string;
+  // Negev's per-shipment tracking page (signed token): status + WhatsApp chat with their support.
+  track_url?: string;
 
   // Mahir Li (Lionwheel) task fields returned by the create-delivery API.
   // Not always typed by the proxy, kept optional so we can persist whatever is present.
