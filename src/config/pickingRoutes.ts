@@ -17,6 +17,7 @@ const spider3dRoute: PickingRoute = {
     { number: 4, capacityKg: 10 },
     { number: 5, capacityKg: 10 },
   ],
+  checkUrl: "https://www.spider3d.co.il/snap/?pick=",
   skuSeparator: /[\s/,+-]+/,
   locationPattern: /^(?<code>(?<face>[A-Z]?)(?<level>[1-9])(?<position>\d{2}))\.?$/i,
   // Opposing faces share the same position numbers in a segment.

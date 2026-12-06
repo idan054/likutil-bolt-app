@@ -346,6 +346,7 @@ export const OrdersDashboard: React.FC = () => {
           route={cartRoute}
           storageKey={`likutil:wave:v1:${settings?.storeUrl ?? ""}`}
           onClose={() => setWaveOrders(null)}
+          onOpenOrder={orderId => { setWaveOrders(null); handleOrderSelect(String(orderId)); }}
         />
       )}
 

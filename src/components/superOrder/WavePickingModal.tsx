@@ -1,12 +1,13 @@
 import React, { useEffect, useMemo, useState } from "react";
-import { X, Check, ChevronRight, AlertTriangle, ShoppingCart, MapPin, History } from "lucide-react";
+import { X, Check, ChevronRight, AlertTriangle, ShoppingCart, MapPin, History, Camera } from "lucide-react";
 import type { OrderSummary } from "../../types/order";
 import type { PickingRoute } from "../../utils/pickingRoute";
 import { buildPickingWave, type CartCell, type PickingWave } from "../../utils/pickingWave";
 
 type Mark = "picked" | "missing";
 
-type CellRecord = { cell: number; orderId: number; orderNumber: number };
+/** One compartment of a wave: its order, and after the walk, what was missing from the shelves. */
+type CellRecord = { cell: number; orderId: number; orderNumber: number; name?: string; missing?: string[] };
 
 /** A wave taken off the cart: which order went into which compartment. */
 interface DoneWave {
@@ -24,6 +25,8 @@ interface SavedWave {
   done: { date: string; ids: number[] };
   /** The previous wave, for packing after the cart came back. */
   last?: DoneWave;
+  /** The walk is over and the cart is at the packing table: the wave stays here until "הגל הבא". */
+  packing?: boolean;
 }
 
 interface WavePickingModalProps {
@@ -31,6 +34,8 @@ interface WavePickingModalProps {
   route: PickingRoute & { cart: readonly CartCell[] };
   storageKey: string;
   onClose: () => void;
+  /** Opens one order of the cart for packing. */
+  onOpenOrder?: (orderId: number) => void;
 }
 
 const today = () => new Date().toLocaleDateString("en-CA");
@@ -57,11 +62,68 @@ const cellsOf = (saved: SavedWave): CellRecord[] =>
 const customerName = (order: OrderSummary) =>
   [order.billing?.first_name, order.billing?.last_name].filter(Boolean).join(" ");
 
-export const WavePickingModal: React.FC<WavePickingModalProps> = ({ orders, route, storageKey, onClose }) => {
+interface PackingListProps {
+  cells: CellRecord[];
+  /** Orders still waiting to be picked or packed; any other order of the cart is packed. */
+  waiting: ReadonlySet<number>;
+  checkUrl?: string;
+  onOpenOrder?: (orderId: number) => void;
+}
+
+/** The cart at the packing table: which compartment holds which order, and whether it was packed. */
+const PackingList: React.FC<PackingListProps> = ({ cells, waiting, checkUrl, onOpenOrder }) => (
+  <div className="space-y-2">
+    {cells.map(cell => {
+      const packed = !waiting.has(cell.orderId);
+      const missing = cell.missing ?? [];
+      return (
+        <div
+          key={cell.cell}
+          className={`flex items-center gap-3 rounded-lg border p-3 ${packed ? "border-green-300 bg-green-50" : missing.length ? "border-amber-300 bg-amber-50" : "border-gray-200 bg-white"}`}
+        >
+          <button
+            type="button"
+            onClick={() => onOpenOrder?.(cell.orderId)}
+            disabled={packed || !onOpenOrder}
+            className="flex items-center gap-3 flex-1 min-w-0 text-right disabled:cursor-default"
+          >
+            <div className={`w-12 h-12 flex-shrink-0 rounded-lg text-white text-2xl font-bold flex items-center justify-center ${packed ? "bg-green-600" : "bg-blue-600"}`}>
+              {cell.cell}
+            </div>
+            <div className="min-w-0">
+              <div className="text-lg font-semibold">הזמנה <span dir="ltr">#{cell.orderNumber}</span></div>
+              {cell.name && <div className="text-sm text-gray-500 truncate">{cell.name}</div>}
+              {packed && <div className="flex items-center gap-1 text-sm font-semibold text-green-700"><Check size={16} />נארז</div>}
+              {!packed && missing.length > 0 && (
+                <div className="flex items-start gap-1 text-sm font-semibold text-amber-800"><AlertTriangle size={16} className="mt-0.5 flex-shrink-0" />חסר: {missing.join(", ")}</div>
+              )}
+              {!packed && !missing.length && <div className="text-sm text-gray-500">לא נארז</div>}
+            </div>
+          </button>
+          {checkUrl && !packed && (
+            <a
+              href={`${checkUrl}${cell.orderId}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex-shrink-0 flex items-center gap-1.5 px-3 py-2 rounded-lg border border-blue-600 text-blue-700 font-semibold bg-white hover:bg-blue-50"
+              title="בקרת ליקוט במצלמה, בטאב חדש"
+            >
+              <Camera size={18} />בקרה
+            </a>
+          )}
+        </div>
+      );
+    })}
+  </div>
+);
+
+export const WavePickingModal: React.FC<WavePickingModalProps> = ({ orders, route, storageKey, onClose, onOpenOrder }) => {
   const [state, setState] = useState<SavedWave>(() => {
     const saved = readSaved(storageKey);
     const done = saved?.done?.date === today() ? saved.done : { date: today(), ids: [] };
     const byId = new Map(orders.map(order => [order.id, order]));
+    // A picked cart stays at the packing table until "הגל הבא", even after some of its orders were packed.
+    if (saved?.packing && saved.orderIds.length) return { ...saved, done };
     // Resume a wave in progress only while all its orders are still waiting.
     if (saved?.orderIds.length && saved.orderIds.every(id => byId.has(id))) return { ...saved, done };
     // A picked wave whose orders moved on (packed, shipped) becomes the previous wave instead of being lost.
@@ -87,7 +149,7 @@ export const WavePickingModal: React.FC<WavePickingModalProps> = ({ orders, rout
       setState(prev => ({
         ...prev,
         orderIds: wave.cells.map(entry => entry.order.id),
-        cells: wave.cells.map(({ cell, order }) => ({ cell: cell.number, orderId: order.id, orderNumber: order.order_number ?? order.id })),
+        cells: wave.cells.map(({ cell, order }) => ({ cell: cell.number, orderId: order.id, orderNumber: order.order_number ?? order.id, name: customerName(order) })),
       }));
     }
   }, [state.orderIds.length, wave.cells]);
@@ -95,17 +157,32 @@ export const WavePickingModal: React.FC<WavePickingModalProps> = ({ orders, rout
   useEffect(() => { writeSaved(storageKey, state); }, [state, storageKey]);
 
   const stops = wave.stops;
-  const finished = state.started && state.index >= stops.length;
+  const finished = Boolean(state.packing) || (state.started && state.index >= stops.length);
   const stop = stops[Math.min(state.index, stops.length - 1)];
+
+  // What the shelves did not have, per order, kept on the compartment so it outlives the order leaving the list.
+  const withMissing = (saved: SavedWave): CellRecord[] =>
+    cellsOf(saved).map(cell => ({
+      ...cell,
+      missing: cell.missing ?? stops
+        .filter(s => saved.marks[s.key] === "missing" && s.drops.some(drop => drop.orderId === cell.orderId))
+        .map(s => `${s.name} × ${s.drops.find(drop => drop.orderId === cell.orderId)?.quantity ?? ""}`),
+    }));
 
   const mark = (value: Mark) => {
     // Read the stop from the latest progress, so a quick second tap marks the next shelf, not this one again.
     setState(prev => {
       const current = stops[prev.index];
       if (!current) return prev;
-      return { ...prev, marks: { ...prev.marks, [current.key]: value }, index: prev.index + 1 };
+      const next = { ...prev, marks: { ...prev.marks, [current.key]: value }, index: prev.index + 1 };
+      if (next.index < stops.length) return next;
+      return { ...next, packing: true, cells: withMissing({ ...next, cells: cellsOf(next).map(cell => ({ ...cell, missing: undefined })) }) };
     });
   };
+
+  const waiting = useMemo(() => new Set(orders.map(order => order.id)), [orders]);
+  const packingCells = finished ? withMissing(state) : [];
+  const unpacked = packingCells.filter(cell => waiting.has(cell.orderId)).length;
 
   const [showLast, setShowLast] = useState(false);
 
@@ -116,12 +193,9 @@ export const WavePickingModal: React.FC<WavePickingModalProps> = ({ orders, rout
       started: false,
       marks: {},
       done: { date: today(), ids: [...prev.done.ids, ...prev.orderIds] },
-      last: { at: nowTime(), cells: cellsOf(prev) },
+      last: { at: nowTime(), cells: withMissing(prev) },
     }));
   };
-
-  const missingFor = (orderId: number) =>
-    stops.filter(s => state.marks[s.key] === "missing" && s.drops.some(drop => drop.orderId === orderId));
 
   return (
     <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 sm:p-4">
@@ -129,7 +203,7 @@ export const WavePickingModal: React.FC<WavePickingModalProps> = ({ orders, rout
         <div className="p-4 border-b flex items-center justify-between flex-shrink-0">
           <div className="flex items-center gap-2">
             <ShoppingCart className="text-blue-600" size={22} />
-            <h3 className="text-lg font-semibold">ליקוט מרוכז</h3>
+            <h3 className="text-lg font-semibold">{finished && !showLast ? "ליקוט מרוכז · אריזה" : "ליקוט מרוכז"}</h3>
             {state.started && !finished && (
               <span className="text-sm text-gray-500">מדף {state.index + 1} מתוך {stops.length}</span>
             )}
@@ -162,18 +236,13 @@ export const WavePickingModal: React.FC<WavePickingModalProps> = ({ orders, rout
             <div className="text-center text-gray-500 py-10">עוד לא נאסף גל במכשיר הזה</div>
           )}
           {showLast && state.last && (
-            <div className="rounded-lg border border-gray-200">
-              <div className="px-3 py-2 border-b bg-gray-50 text-sm text-gray-600 rounded-t-lg">הגל הקודם · {state.last.at}</div>
-              {state.last.cells.map(cell => (
-                <div key={cell.cell} className="flex items-center gap-4 px-3 py-2 border-b last:border-b-0">
-                  <div className="w-10 h-10 rounded-lg bg-blue-600 text-white text-xl font-bold flex items-center justify-center">{cell.cell}</div>
-                  <div className="text-lg font-semibold">הזמנה #{cell.orderNumber}</div>
-                </div>
-              ))}
+            <div className="space-y-3">
+              <p className="text-sm text-gray-600">הגל הקודם · {state.last.at}</p>
+              <PackingList cells={state.last.cells} waiting={waiting} checkUrl={route.checkUrl} onOpenOrder={onOpenOrder} />
             </div>
           )}
 
-          {!showLast && !wave.cells.length && (
+          {!showLast && !finished && !wave.cells.length && (
             <div className="text-center py-10 text-gray-600">
               <p className="text-lg font-medium">אין הזמנות לליקוט מרוכז</p>
               {wave.oversize.length > 0 && (
@@ -243,24 +312,14 @@ export const WavePickingModal: React.FC<WavePickingModalProps> = ({ orders, rout
 
           {!showLast && finished && (
             <div className="space-y-3">
-              <p className="text-lg font-semibold">הגל נאסף. לאריזה:</p>
-              {wave.cells.map(({ cell, order }) => {
-                const missing = missingFor(order.id);
-                return (
-                  <div key={cell.number} className={`rounded-lg border p-3 ${missing.length ? "border-amber-300 bg-amber-50" : "border-green-300 bg-green-50"}`}>
-                    <div className="flex items-center justify-between">
-                      <span className="font-bold">תא {cell.number} · הזמנה #{order.order_number ?? order.id}</span>
-                      {missing.length
-                        ? <span className="flex items-center gap-1 text-amber-800 text-sm"><AlertTriangle size={16} />חסר</span>
-                        : <span className="flex items-center gap-1 text-green-700 text-sm"><Check size={16} />מלא</span>}
-                    </div>
-                    {missing.map(s => {
-                      const quantity = s.drops.find(drop => drop.orderId === order.id)?.quantity;
-                      return <div key={s.key} className="text-sm text-amber-900 mt-1">{s.name} × {quantity}</div>;
-                    })}
-                  </div>
-                );
-              })}
+              <div className="flex items-center justify-between">
+                <p className="text-lg font-semibold">הגל נאסף. לאריזה:</p>
+                <span className="text-sm text-gray-600">{packingCells.length - unpacked} מתוך {packingCells.length} נארזו</span>
+              </div>
+              <div className="h-1.5 bg-gray-200 rounded-full overflow-hidden">
+                <div className="h-full bg-green-600 transition-all" style={{ width: `${((packingCells.length - unpacked) / Math.max(1, packingCells.length)) * 100}%` }} />
+              </div>
+              <PackingList cells={packingCells} waiting={waiting} checkUrl={route.checkUrl} onOpenOrder={onOpenOrder} />
             </div>
           )}
         </div>
@@ -299,19 +358,28 @@ export const WavePickingModal: React.FC<WavePickingModalProps> = ({ orders, rout
             </>
           )}
           {!showLast && finished && (
-            <>
-              <button
-                onClick={() => setState(prev => ({ ...prev, index: Math.max(0, stops.length - 1) }))}
-                className="px-4 py-3 rounded-lg border border-gray-300 text-gray-600"
-              >
-                חזרה
-              </button>
-              <button onClick={nextWave} className="flex-1 py-3 rounded-lg bg-blue-600 text-white text-lg font-semibold hover:bg-blue-700">
-                הגל הבא
-              </button>
-            </>
+            <div className="flex-1 flex flex-col gap-2">
+              {unpacked > 0 && (
+                <p className="text-sm text-amber-800 text-center">
+                  {unpacked === 1 ? "תא אחד עוד לא נארז" : `${unpacked} תאים עוד לא נארזו`}. אחרי "הגל הבא" הם נשארים תחת "הגל הקודם"
+                </p>
+              )}
+              <div className="flex gap-3">
+                {stops.length > 0 && (
+                  <button
+                    onClick={() => setState(prev => ({ ...prev, packing: false, index: Math.max(0, stops.length - 1) }))}
+                    className="px-4 py-3 rounded-lg border border-gray-300 text-gray-600"
+                  >
+                    חזרה
+                  </button>
+                )}
+                <button onClick={nextWave} className="flex-1 py-3 rounded-lg bg-blue-600 text-white text-lg font-semibold hover:bg-blue-700">
+                  הגל הבא
+                </button>
+              </div>
+            </div>
           )}
-          {!showLast && !wave.cells.length && (
+          {!showLast && !finished && !wave.cells.length && (
             <button onClick={onClose} className="flex-1 py-3 rounded-lg border border-gray-300 text-gray-700">סגור</button>
           )}
         </div>

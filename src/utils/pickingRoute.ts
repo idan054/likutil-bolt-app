@@ -12,6 +12,8 @@ export interface PickingRoute {
   layout?: WarehouseLayout;
   /** The picking cart's compartments, for picking several orders in one walk. */
   cart?: readonly { number: number; capacityKg: number }[];
+  /** The store's own camera check of one picked order; the order id is appended. */
+  checkUrl?: string;
 }
 
 export interface PickingLocation {
