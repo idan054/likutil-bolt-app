@@ -78,7 +78,18 @@ export interface SiteCarrierDecision {
   blocked?: Record<string, string> | unknown[] | null;
 }
 
+/** פיצול הזמנה עם פריט שמחכה לספק (mu-plugin באתר: spider3d-backorder-split.php). */
+export interface BackorderSplit {
+  can_split: boolean;
+  waiting: Array<{ item_id: number; name: string; qty: number }>;
+  /** item_id → יחידות שעברו להזמנת-הבת; לא מלקטים אותן בהזמנה הזו. */
+  moved_qty: Record<string, number>;
+  children: Array<{ id: number; number: string; status: string }>;
+  parent: { id: number; number: string } | null;
+}
+
 export interface OrderSummary {
+  s3_split?: BackorderSplit | null;
   s3_addition?: LinkedAddition | null;
   s3_addition_hold?: boolean;
   customer_id: number | null;

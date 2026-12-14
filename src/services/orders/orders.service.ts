@@ -5,6 +5,7 @@ import type {
   OrderStatus,
   OrderSummary,
   LineItem,
+  BackorderSplit,
 } from "../../types/order";
 import { JSONPath } from "jsonpath-plus";
 import { getApiConfig } from "../api/config";
@@ -171,6 +172,53 @@ const mapLineItem = (item: any, platform: string): LineItem => {
     product_data: item.product_data,
     meta_data: item.meta_data || [],
   };
+};
+
+const parseBackorderSplit = (raw: any): BackorderSplit | null => {
+  if (!raw || typeof raw !== "object") return null;
+  return {
+    can_split: raw.can_split === true,
+    waiting: Array.isArray(raw.waiting) ? raw.waiting : [],
+    moved_qty: raw.moved_qty && typeof raw.moved_qty === "object" ? raw.moved_qty : {},
+    children: Array.isArray(raw.children) ? raw.children : [],
+    parent: raw.parent && raw.parent.id ? raw.parent : null,
+  };
+};
+
+/**
+ * יחידות שעברו להזמנת-בת נשארות בשורה באתר (הכסף והחשבונית לא זזים),
+ * אבל לא מלקטים אותן כאן: מורידים אותן מהכמות, ושורה שהתרוקנה יורדת.
+ */
+export const withoutSplitUnits = <T extends { id: number | string; quantity: number }>(
+  items: T[],
+  split: any
+): T[] => {
+  const moved = split?.moved_qty;
+  if (!moved || typeof moved !== "object") return items;
+  return items
+    .map((it) => {
+      const q = Number(moved[String(it.id)] || 0);
+      return q > 0 ? { ...it, quantity: Math.max(0, Number(it.quantity) - q) } : it;
+    })
+    .filter((it) => Number(it.quantity) > 0);
+};
+
+/**
+ * מעביר את מה שמחכה לספק להזמנת-בת באתר. האתר מזהה את הסימון בבקשת העדכון,
+ * מפצל, ומחזיר את התוצאה באותה תשובה (s3_split.result).
+ */
+export const splitBackorderOrder = async (
+  orderId: string
+): Promise<{ ok: boolean; child_number?: string; error?: string }> => {
+  const config = getApiConfig();
+  dataCache.delete(orderCacheKey("order", orderId, config.platform, config.baseUrl));
+  dataCache.delete(orderCacheKey("search", orderId, config.platform, config.baseUrl));
+  const response = await apiClient<any>({
+    method: "PUT",
+    path: `${PLATFORM_ENDPOINTS.woo.orders}/${orderId}`,
+    body: { meta_data: [{ key: "_s3_split_request", value: String(Date.now()) }] },
+  });
+  return response?.s3_split?.result ?? { ok: false, error: "no_result" };
 };
 
 /**
@@ -357,9 +405,11 @@ const mapOrder = (
         instance_id: sl.instance_id ?? undefined,
         total: sl.total || "0",
       })) || [],
-    line_items: (order.line_items || []).map((item: any) =>
-      mapLineItem(item, platform)
+    line_items: withoutSplitUnits(
+      (order.line_items || []).map((item: any) => mapLineItem(item, platform)),
+      platform === "woo" ? order.s3_split : null
     ),
+    s3_split: platform === "woo" ? parseBackorderSplit(order.s3_split) : null,
     s3_print: order.s3_print ?? null,
     s3_label_url: order.s3_label_url ?? null,
     s3_carrier: order.s3_carrier ?? null,

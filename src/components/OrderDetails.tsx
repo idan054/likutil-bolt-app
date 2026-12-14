@@ -30,6 +30,7 @@ import { isPickingStatus } from "../services/orders/eligibility";
 import { settingsStorage } from "../services/settings";
 import { markOrderShipmentCreated } from "../services/orders/orders.service";
 import { LinkedAdditionDetails } from "./order/LinkedAdditionDetails";
+import { BackorderSplitBar } from "./order/BackorderSplitBar";
 import type { PickingRoute } from "../utils/pickingRoute";
 
 interface OrderDetailsProps {
@@ -38,6 +39,7 @@ interface OrderDetailsProps {
   onReset: () => void;
   onComplete: (updatedOrder?: any) => void;
   onOpenParent?: () => Promise<void>;
+  onReload?: () => Promise<void>;
 }
 
 export const OrderDetails: React.FC<OrderDetailsProps> = props => props.order.s3_addition
@@ -53,6 +55,7 @@ const RegularOrderDetails: React.FC<OrderDetailsProps> = ({
   pickingRoute,
   onReset,
   onComplete,
+  onReload,
 }) => {
   
 
@@ -243,6 +246,8 @@ const RegularOrderDetails: React.FC<OrderDetailsProps> = ({
             </div>
           )}
           <FastDeliveryDecisionCard order={order} shipments={previousShipments} />
+
+          <BackorderSplitBar order={order} onSplit={() => (onReload ? onReload() : onReset())} />
 
           <CustomerNote note={order.customer_note} />
 

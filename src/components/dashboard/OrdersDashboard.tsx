@@ -53,6 +53,14 @@ export const OrdersDashboard: React.FC = () => {
     const parent = await getOrderById(String(parentId), true, true);
     if (currentSelection.current === selectionIdentity) handleSearchOrder(parent);
   };
+  // אחרי פיצול: אותה הזמנה נטענת מחדש (בלי השורות שעברו), והרשימה מתרעננת.
+  const reloadSelectedOrder = async () => {
+    const id = selectedOrder?.id;
+    if (!id) return;
+    const fresh = await getOrderById(String(id), true);
+    if (currentSelection.current === selectionIdentity) handleSearchOrder(fresh);
+    void refetchOrders(true);
+  };
   const { markAsCompleted, isCompleted } = useVisitedOrders();
   const {
     generateSuperOrder,
@@ -267,6 +275,7 @@ export const OrdersDashboard: React.FC = () => {
                 onReset={handleBackToList}
                 onComplete={handleOrderComplete}
                 onOpenParent={openAdditionParent}
+                onReload={reloadSelectedOrder}
               />
             ) : (
               <div className="flex items-center justify-center min-h-[320px] md:h-[800px] bg-gray-50 rounded-lg border-2 border-dashed border-gray-300 md:mr-5">
