@@ -67,11 +67,18 @@ test("the primary shelf wins over overflow and compatible abbreviations are show
 
 test("unmapped and ambiguous SKUs stay visible after matched lines in original order", () => {
   const rows = orderItemsForPicking([
-    line(1, ""), line(2, "X101"), line(3, "E135"), line(4, "A109 A209 A210"),
+    line(1, ""), line(2, "X101"), line(3, "E135"), line(4, "A109 A211"),
     line(5, "G110"), line(6, "A107/208"), line(7, "X101"), line(8, "part-A101"),
   ], route);
   assert.deepEqual(rows.map(row => row.item.id), [5, 2, 7, 1, 3, 4, 6, 8]);
   assert.deepEqual(codes(rows), ["G110", "X101", "X101", undefined, undefined, undefined, undefined, undefined]);
+});
+
+test("one face over two neighbouring positions is a single stop at its lowest shelf", () => {
+  const rows = orderItemsForPicking([line(1, "A109 A209 A210"), line(2, "B210 B111")], route);
+  assert.deepEqual(rows[0].location, { primary: "A109", alternatives: ["A209", "A210"], overflow: [] });
+  assert.deepEqual(rows[1].location, { primary: "B111", alternatives: ["B210"], overflow: [] });
+  assert.equal(orderItemsForPicking([line(1, "A109 B110")], route)[0].location, undefined);
   assert.deepEqual(orderItemsForPicking([], route), []);
 });
 

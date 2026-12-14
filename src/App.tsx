@@ -13,7 +13,7 @@ import createApp from '@shopify/app-bridge';
 import { getSessionToken } from '@shopify/app-bridge-utils';
 import { Redirect } from '@shopify/app-bridge/actions';
 
-export const APP_VERSION = '06.12.26 | Version 1.2.34';
+export const APP_VERSION = '14.12.26 | Version 1.2.35';
 
 // Check if we're in an embedded context (inside Shopify admin)
 const isEmbedded = window !== window.parent;

@@ -66,7 +66,10 @@ const pickingLocationForSku = (sku: string, route: PickingRoute) => {
 
   const regular = shelves.filter(shelf => !shelf.overflow);
   const [first, ...otherCandidates] = regular.length ? regular : shelves;
-  if (!first || otherCandidates.some(shelf => shelf.face !== first.face || shelf.position !== first.position)) {
+  // One stop: the same face at one position, or two neighbouring positions (A109 A209 A210).
+  const positions = [first, ...otherCandidates].map(shelf => shelf.position);
+  if (!first || otherCandidates.some(shelf => shelf.face !== first.face)
+    || Math.max(...positions) - Math.min(...positions) > 1) {
     return undefined;
   }
 
