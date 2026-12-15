@@ -90,3 +90,30 @@ test("the super order collects add-ons as items, across orders", () => {
   assert.deepEqual(plug.orderIds, [1, 2]);
   assert.equal(items.find(item => item.productId === 33897).quantity, 2);
 });
+
+// The same pen line once spider3d-option-addon-lines.php (site mu-plugin, 15.12.2026) split it at checkout:
+// the paid add-ons are order lines of their own, and the pen keeps no add-on, so nothing is packed twice.
+test("after the site split the add-ons are their own lines and the pen carries none", () => {
+  const split = pen();
+  split.meta_data = [
+    { id: 1, key: "צבע-עט", value: "כחול", display_key: "צבע עט", display_value: "כחול" },
+    { id: 2, key: "rn_entry", value: { Fields: [], PreviousCartKey: "", Totals: { ProductPrice: 179, OptionsTotal: 129, OptionsUnitPrice: 129 } } },
+    { id: 4, key: "rn_options", value: { Rows: [{ Columns: [{ Field: { Id: 1, Type: "checkbox", Label: "תוספות ושדרוגים" } }] }] } },
+    { id: 6, key: "_reduced_stock", value: "1" },
+    { id: 7, key: "_s3al_id", value: "k3J9q" },
+    { id: 8, key: "_s3al_orig", value: JSON.stringify([field]) },
+  ];
+  const plug = { id: 9002, product_id: 90001, variation_id: 0, name: "תקע לקיר 5V 2A", sku: "SP3D-90001", quantity: 1, meta_data: [{ id: 9, key: "_s3al_parent", value: "k3J9q" }] };
+  const fill = { id: 9003, product_id: 71891, variation_id: 0, name: "10 צבעים של PLA  עבור עט תלת מימד", sku: "BACKSHELF", quantity: 2,
+    meta_data: [{ id: 10, key: "_s3al_parent", value: "k3J9q" }, { id: 11, key: "תוספת שנבחרה", value: "200 מטר מילוי צבעוני לעט תלת מימד-מחיר מוזל" }] };
+
+  assert.deepEqual(getOrderItemAddons(split), []);
+  assert.deepEqual(getOrderItemAddons(fill), []);
+  assert.equal(getOrderItemMetadataDisplay("_s3al_orig", JSON.stringify([field])), null);
+  assert.deepEqual(getOrderItemMetadataDisplay("תוספת שנבחרה", "200 מטר מילוי צבעוני לעט תלת מימד-מחיר מוזל"),
+    { label: "תוספת שנבחרה", value: "200 מטר מילוי צבעוני לעט תלת מימד-מחיר מוזל" });
+
+  const items = aggregateOrderItems([{ id: 88336, order_number: 88336, line_items: [split, plug, fill] }]);
+  assert.equal(items.filter(item => String(item.id).startsWith("addon:")).length, 0);
+  assert.deepEqual(items.map(item => [item.productId, item.quantity]).sort((a, b) => a[0] - b[0]), [[33897, 1], [71891, 2], [90001, 1]]);
+});
