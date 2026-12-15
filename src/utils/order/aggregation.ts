@@ -1,5 +1,6 @@
 import type { OrderSummary } from '../../types/order';
 import type { SuperOrderItem } from '../../types/superOrder';
+import { getOrderItemAddons } from '../orderItemAddons';
 
 export const aggregateOrderItems = (orders: OrderSummary[]): SuperOrderItem[] => {
   const itemsMap = new Map<string, SuperOrderItem>();
@@ -17,7 +18,6 @@ export const aggregateOrderItems = (orders: OrderSummary[]): SuperOrderItem[] =>
       } else {
         // Extract slug from permalink
         const slug = item.permalink?.split('/').filter(Boolean).pop() || '';
-        console.log('item:', item);
         
         itemsMap.set(key, {
           id: key,
@@ -30,6 +30,27 @@ export const aggregateOrderItems = (orders: OrderSummary[]): SuperOrderItem[] =>
           productId: item.product_id,
         });
       }
+
+      // Add-ons bought inside the product's line are collected like any other item.
+      getOrderItemAddons(item).forEach(addon => {
+        const orderRef = order.order_number ?? order.id;
+        const existingAddon = itemsMap.get(addon.key);
+        if (existingAddon) {
+          existingAddon.quantity += addon.quantity;
+          if (!existingAddon.orderIds.includes(orderRef)) existingAddon.orderIds.push(orderRef);
+        } else {
+          itemsMap.set(addon.key, {
+            id: addon.key,
+            sku: '',
+            name: `תוספת: ${addon.name}`,
+            quantity: addon.quantity,
+            image: addon.image,
+            orderIds: [orderRef],
+            slug: '',
+            productId: 0,
+          });
+        }
+      });
     });
   });
 

@@ -77,3 +77,18 @@ test("the stops follow the warehouse walk and items without a shelf code come la
   assert.equal(wave.stops.at(-1).location, undefined);
   assert.equal(wave.stops.length, 4);
 });
+
+test("add-ons bought inside a product's line are their own stops, dropped into that order's compartment", () => {
+  const addonField = { Label: "תוספות ושדרוגים", Type: "checkbox", SelectedValues: [
+    { Value: "תקע לקיר 5V 2A", UnitPrice: 39, Price: 39, Quantity: 1, Selected: false, Ref: { URL: "plug.jpg" } },
+  ] };
+  const pen = (quantity) => ({ id: nextId++, product_id: 33897, name: "עט תלת מימד", sku: "PEN", quantity, meta_data: [{ key: "rn_line_items", value: [addonField] }] });
+  const wave = buildPickingWave([order(1, [pen(1)]), order(2, [pen(2), spool("B101", 1)])], route, route.cart);
+  const plug = wave.stops.find(stop => stop.key === "addon:תקע לקיר 5V 2A");
+  assert.ok(plug, "the plug is a stop of the wave");
+  assert.equal(plug.quantity, 3);
+  assert.equal(plug.addonOf, "עט תלת מימד");
+  assert.equal(plug.image, "plug.jpg");
+  assert.deepEqual(plug.drops.map(drop => [drop.orderId, drop.quantity]).sort(), [[1, 1], [2, 2]]);
+  assert.equal(wave.stops.find(stop => stop.sku === "PEN").quantity, 3);
+});

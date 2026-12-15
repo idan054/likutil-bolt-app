@@ -8,7 +8,8 @@ import { QuantityBadge } from '../../ui/QuantityBadge';
 import { X, Check, RotateCw, Loader2, Settings2, EyeOff, Eye } from 'lucide-react';
 import { useGetAiMetadata } from '../../../hooks/useGetAiMetadata';
 import toast from 'react-hot-toast';
-import { getOrderItemMetadataDisplay } from '../../../utils/orderItemMetadata';
+import { getOrderItemMetadataDisplay, type DisplayMetadata } from '../../../utils/orderItemMetadata';
+import { getOrderItemOptions, isProductOptionsSourceKey } from '../../../utils/orderItemAddons';
 import type { PickingLocation } from '../../../utils/pickingRoute';
 
 interface OrderItemCardProps {
@@ -50,14 +51,28 @@ export const OrderItemCard: React.FC<OrderItemCardProps> = ({
     });
   };
 
-  const displayMetaData = Array.isArray(localMetaData)
-    ? localMetaData
-        .map(meta => ({
-          ...meta,
-          display: getOrderItemMetadataDisplay(String(meta.key ?? ''), meta.value),
-        }))
-        .filter(meta => meta.display)
-    : [];
+  // Paid add-ons get cards of their own under the item; free choices are details of the item.
+  const productOptions = React.useMemo(
+    () => getOrderItemOptions({ quantity: item.quantity, meta_data: localMetaData }),
+    [item.quantity, localMetaData]
+  );
+
+  const displayMetaData = [
+    ...(Array.isArray(localMetaData)
+      ? localMetaData
+          .filter(meta => !(productOptions.recognized && isProductOptionsSourceKey(String(meta.key ?? ''))))
+          .map(meta => ({
+            ...meta,
+            display: getOrderItemMetadataDisplay(String(meta.key ?? ''), meta.value),
+          }))
+          .filter(meta => meta.display)
+      : []),
+    ...productOptions.choices.map((choice, index) => ({
+      id: `option-${index}`,
+      key: choice.label,
+      display: { label: choice.label, value: choice.value } as DisplayMetadata,
+    })),
+  ];
 
 
   React.useEffect(() => {
@@ -142,14 +157,17 @@ export const OrderItemCard: React.FC<OrderItemCardProps> = ({
 
       
 
-      {displayMetaData.some(meta => !hiddenMetaKeys.includes(meta.key) || isMetadataOpen) && (
+      {displayMetaData.some(meta => !hiddenMetaKeys.includes(meta.key) || meta.display?.needsCheck || isMetadataOpen) && (
         <div key={item.id} className="border-b text-sl text-gray-500 mt-1 pb-3 flex flex-col gap-1">
           {displayMetaData.map((meta, index) => (
-            (!hiddenMetaKeys.includes(meta.key) || isMetadataOpen) && (
+            (!hiddenMetaKeys.includes(meta.key) || meta.display?.needsCheck || isMetadataOpen) && (
               <div key={meta.id ?? `${meta.key}-${index}`} className="flex items-center px-3 py-1.5 rounded-md hover:bg-gray-50 group transition-colors relative">
         
 
-                <div className={`flex items-center gap-2 flex-1 ${hiddenMetaKeys.includes(meta.key) ? 'opacity-50' : ''}`}>
+                <div className={`flex flex-wrap items-center gap-2 flex-1 ${hiddenMetaKeys.includes(meta.key) ? 'opacity-50' : ''} ${meta.display?.needsCheck ? 'rounded-md border border-amber-300 bg-amber-50 px-2 py-1' : ''}`}>
+                  {meta.display?.needsCheck && (
+                    <span className="text-sm font-semibold text-amber-800">לבדוק בהזמנה באתר:</span>
+                  )}
                   <span className="font-medium text-m text-gray-900 mt-1">{meta.display?.label}</span>
                   <span className="text-gray-400">•</span>
                   <span className="text-m text-gray-600 mt-1">

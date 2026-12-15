@@ -3,6 +3,7 @@ import { orderItemsForPicking, type PickingLocation, type PickingRoute } from ".
 import { planWarehouseWalk } from "./warehouseWalk";
 import { getOrderDeliveryBadgeType } from "./shippingMethod";
 import { siteDeliveryType } from "./siteCarrier";
+import { getOrderItemAddons } from "./orderItemAddons";
 
 /** One compartment of the picking cart, by its printed number and how many kilograms it holds. */
 export interface CartCell {
@@ -30,6 +31,8 @@ export interface WaveStop {
   image: string;
   quantity: number;
   location?: PickingLocation;
+  /** An add-on bought inside this product's line: it has no shelf code, the picker finds it by name and picture. */
+  addonOf?: string;
   drops: WaveDrop[];
 }
 
@@ -62,6 +65,17 @@ const imageOf = (item: LineItem) => {
 
 const productKey = (item: LineItem) => `${item.product_id}:${item.variation_id ?? 0}`;
 
+/** What to take off the shelves for one order: its lines, and the add-ons the customer bought inside them. */
+const pickLines = (order: OrderSummary) =>
+  order.line_items.flatMap(item => [
+    { key: productKey(item), item, addonOf: undefined as string | undefined },
+    ...getOrderItemAddons(item).map(addon => ({
+      key: addon.key,
+      item: { ...item, name: addon.name, sku: "", quantity: addon.quantity, image: { src: addon.image, alt: addon.name }, meta_data: [] } as LineItem,
+      addonOf: item.name as string | undefined,
+    })),
+  ]);
+
 /** Each order gets its own compartment: the heaviest order the largest one. Undefined when they do not fit. */
 export const assignCells = (orders: readonly { order: OrderSummary; loadKg: number }[], cells: readonly CartCell[]) => {
   if (orders.length > cells.length) return undefined;
@@ -76,18 +90,17 @@ export const assignCells = (orders: readonly { order: OrderSummary; loadKg: numb
 };
 
 const walkStops = (orders: readonly OrderSummary[], route: PickingRoute): WaveStop[] => {
-  const totals = new Map<string, { item: LineItem; quantity: number }>();
+  const totals = new Map<string, { item: LineItem; quantity: number; addonOf?: string }>();
   for (const order of orders) {
-    for (const item of order.line_items) {
-      const key = productKey(item);
+    for (const { key, item, addonOf } of pickLines(order)) {
       const entry = totals.get(key);
       if (entry) entry.quantity += Number(item.quantity) || 0;
-      else totals.set(key, { item, quantity: Number(item.quantity) || 0 });
+      else totals.set(key, { item, quantity: Number(item.quantity) || 0, addonOf });
     }
   }
-  const aggregated = [...totals.entries()].map(([key, { item, quantity }]) => ({ ...item, id: item.id, quantity, key }));
+  const aggregated = [...totals.entries()].map(([key, { item, quantity, addonOf }]) => ({ ...item, id: item.id, quantity, key, addonOf }));
   return orderItemsForPicking(aggregated, route).map(({ item, location }) => {
-    const key = (item as typeof aggregated[number]).key;
+    const { key, addonOf } = item as typeof aggregated[number];
     return {
       key,
       sku: item.sku || "",
@@ -95,6 +108,7 @@ const walkStops = (orders: readonly OrderSummary[], route: PickingRoute): WaveSt
       image: imageOf(item),
       quantity: item.quantity,
       location,
+      ...(addonOf ? { addonOf } : {}),
       drops: [],
     };
   });
@@ -150,8 +164,8 @@ export const buildPickingWave = (
   const stops = walkStops(waveCells.map(entry => entry.order), route);
   const byKey = new Map(stops.map(stop => [stop.key, stop]));
   for (const { cell, order } of waveCells) {
-    for (const item of order.line_items) {
-      const stop = byKey.get(productKey(item));
+    for (const { key, item } of pickLines(order)) {
+      const stop = byKey.get(key);
       if (!stop) continue;
       const existing = stop.drops.find(drop => drop.cell === cell.number);
       if (existing) existing.quantity += Number(item.quantity) || 0;

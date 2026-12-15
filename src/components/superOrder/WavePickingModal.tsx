@@ -283,9 +283,14 @@ export const WavePickingModal: React.FC<WavePickingModalProps> = ({ orders, rout
             <div className="flex flex-col items-center text-center gap-4">
               <div className="flex items-center gap-2 text-5xl font-bold tracking-wide text-gray-900" dir="ltr">
                 <MapPin className="text-blue-600" size={36} />
-                {stop.location?.primary ?? stop.sku ?? "—"}
+                {stop.location?.primary ?? (stop.addonOf ? "תוספת" : stop.sku || "—")}
               </div>
-              {!stop.location && <div className="text-sm text-amber-700">אין מיקום מדף למק״ט הזה</div>}
+              {stop.addonOf && (
+                <div className="text-base font-semibold text-amber-800 bg-amber-50 border border-amber-300 rounded-lg px-3 py-1" dir="rtl">
+                  תוספת לצרף לחבילה · נבחרה עם {stop.addonOf}
+                </div>
+              )}
+              {!stop.location && !stop.addonOf && <div className="text-sm text-amber-700">אין מיקום מדף למק״ט הזה</div>}
               {stop.location && (stop.location.alternatives.length > 0 || stop.location.overflow.length > 0) && (
                 <div className="text-sm text-gray-500" dir="rtl">
                   גם ב: {[...stop.location.alternatives, ...stop.location.overflow].join(", ")}

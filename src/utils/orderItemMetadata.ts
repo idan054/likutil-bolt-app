@@ -1,7 +1,25 @@
 export interface DisplayMetadata {
   label: string;
   value: string;
+  /** A structure Likutil does not know how to read: shown, flagged, never swallowed. */
+  needsCheck?: true;
 }
+
+const MAX_STRUCTURED_PARTS = 8;
+
+/** The words inside a structure a plugin left on the line, instead of "[object Object]". */
+const structuredText = (rawValue: object) => {
+  const parts: string[] = [];
+  const walk = (value: unknown) => {
+    if (parts.length >= MAX_STRUCTURED_PARTS || value === null || value === undefined) return;
+    if (Array.isArray(value)) return value.forEach(walk);
+    if (typeof value === "object") return Object.values(value as Record<string, unknown>).forEach(walk);
+    const text = String(value).trim();
+    if (text && !parts.includes(text)) parts.push(text);
+  };
+  walk(rawValue);
+  return parts.join(" · ");
+};
 
 const formatDealExpiry = (value: string) => {
   const match = value.match(
@@ -18,7 +36,8 @@ export const getOrderItemMetadataDisplay = (
 ): DisplayMetadata | null => {
   const trimmedKey = key.trim();
   const machineKey = trimmedKey.replace(/^_+|_+$/g, "");
-  const value = String(rawValue ?? "");
+  const structured = rawValue !== null && typeof rawValue === "object";
+  const value = structured ? structuredText(rawValue) : String(rawValue ?? "");
 
   switch (machineKey) {
     case "s3d_daily_deal_purchase":
@@ -51,8 +70,9 @@ export const getOrderItemMetadataDisplay = (
       return null;
     default:
       // WooCommerce and Shopify use a leading underscore for internal metadata.
-      return trimmedKey.startsWith("_")
-        ? null
+      if (trimmedKey.startsWith("_")) return null;
+      return structured
+        ? { label: trimmedKey, value: value || "מידע מובנה", needsCheck: true }
         : { label: trimmedKey, value };
   }
 };

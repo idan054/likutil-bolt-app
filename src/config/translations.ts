@@ -11,6 +11,9 @@ export const translations = {
   picking: {
     route: 'לפי מסלול ליקוט',
     checkLocation: 'מיקום לבדיקה',
+    addon: 'תוספת לצרף לחבילה',
+    addonOf: 'נבחרה עם',
+    addons: 'תוספות לצרף',
     primaryShelf: 'מדף ליקוט',
     otherShelves: 'מדפים נוספים',
     overflow: 'עודפים',
