@@ -10,6 +10,7 @@ interface LocalPickupSectionProps {
   showCashWarning: boolean;
   isCompleting: boolean;
   onComplete: () => Promise<void>;
+  onPickedAtWarehouse: () => Promise<void>;
   onSendAnyway: () => void;
   onStatusChanged: () => void;
 }
@@ -20,6 +21,7 @@ export const LocalPickupSection: React.FC<LocalPickupSectionProps> = ({
   showCashWarning,
   isCompleting,
   onComplete,
+  onPickedAtWarehouse,
   onSendAnyway,
   onStatusChanged,
 }) => {
@@ -47,9 +49,19 @@ export const LocalPickupSection: React.FC<LocalPickupSectionProps> = ({
             איסוף עצמי
           </h3>
 
-          <PaymentMethodDisplay
-          paymentMethod={paymentMethod}
-          showHighlightedPaymentOnly={true} />
+          <div className="flex items-center gap-4">
+            <PaymentMethodDisplay
+            paymentMethod={paymentMethod}
+            showHighlightedPaymentOnly={true} />
+            <button
+              type="button"
+              onClick={() => void onPickedAtWarehouse()}
+              disabled={isCompleting}
+              className="text-blue-600 underline hover:text-blue-800 disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              נאסף במחסן
+            </button>
+          </div>
 
         </div>
         <div className="space-y-4">

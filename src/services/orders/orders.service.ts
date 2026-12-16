@@ -917,6 +917,7 @@ export const updateOrderStatus = async (
   status: string,
   note?: string,
   expectedStatus?: string,
+  extraBody?: Record<string, unknown>,
 ): Promise<OrderDetails> => {
   const config = getApiConfig();
   const platform = config.platform;
@@ -941,7 +942,7 @@ export const updateOrderStatus = async (
     const response = await apiClient<any>({
       method: platform === "shopify" ? "PUT" : "POST",
       path: `${PLATFORM_ENDPOINTS[platform].orders}/${orderId}`,
-      body: { status },
+      body: { ...extraBody, status },
     });
 
     return mapOrder(response, platform) as OrderDetails;

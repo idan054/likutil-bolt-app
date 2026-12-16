@@ -125,6 +125,12 @@ const RegularOrderDetails: React.FC<OrderDetailsProps> = ({
     // shipment and label available, so retrying completion cannot recreate it.
   };
 
+  // Self pickup handed over at the warehouse: the store closes it as completed, never via the locker.
+  const handlePickedAtWarehouse = async () => {
+    if (companyPrint.isBlocked) return;
+    await completeOrder({ s3_picked_at_warehouse: true });
+  };
+
   const handleStatusChanged = () => {
     clearDeliveryResponse();
     onReset();
@@ -297,6 +303,7 @@ const RegularOrderDetails: React.FC<OrderDetailsProps> = ({
                 showCashWarning={shouldWarnForCashPickup}
                 isCompleting={isCompleting || isUpdatingShipment}
                 onComplete={handleComplete}
+                onPickedAtWarehouse={handlePickedAtWarehouse}
                 onSendAnyway={() => setShowLocalPickup(false)}
                 onStatusChanged={handleStatusChanged}
               />

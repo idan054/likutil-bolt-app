@@ -13,12 +13,13 @@ interface UseOrderCompletionProps {
 export const useOrderCompletion = ({ orderId, onSuccess }: UseOrderCompletionProps) => {
   const [isCompleting, setIsCompleting] = useState(false);
 
-  const completeOrder = async () => {
+  // extraBody carries a store-side marker, e.g. s3_picked_at_warehouse for a warehouse handover.
+  const completeOrder = async (extraBody?: Record<string, unknown>) => {
     console.log('[useOrderCompletion] Starting order completion:', { orderId });
     setIsCompleting(true);
 
     try {
-      const updatedOrder = await updateOrderStatus(orderId.toString(), 'completed');
+      const updatedOrder = await updateOrderStatus(orderId.toString(), 'completed', undefined, undefined, extraBody);
       console.log('[useOrderCompletion] Order completed successfully:', updatedOrder);
       
       toast.success(successMessages.orderCompleted);
