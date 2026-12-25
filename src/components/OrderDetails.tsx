@@ -40,6 +40,8 @@ interface OrderDetailsProps {
   onComplete: (updatedOrder?: any) => void;
   onOpenParent?: () => Promise<void>;
   onReload?: () => Promise<void>;
+  /** The customer changed the order while it was open here: show it as it is now. */
+  onChanged: (fresh: OrderDetailType) => void;
 }
 
 export const OrderDetails: React.FC<OrderDetailsProps> = props => props.order.s3_addition
@@ -56,6 +58,7 @@ const RegularOrderDetails: React.FC<OrderDetailsProps> = ({
   onReset,
   onComplete,
   onReload,
+  onChanged,
 }) => {
   
 
@@ -105,8 +108,16 @@ const RegularOrderDetails: React.FC<OrderDetailsProps> = ({
     }
   };
 
+  const handleChanged = (fresh: OrderDetailType) => {
+    if (!active.current) return;
+    // A new town can need another courier: the choice is made again for the new details.
+    setSelectedDeliveryProvider(null);
+    onChanged(fresh);
+  };
+
   const { isCompleting, completeOrder } = useOrderCompletion({
-    orderId: order.id,
+    order,
+    onChanged: handleChanged,
     onSuccess: (updatedOrder) => {
       onComplete(updatedOrder);
       onReset();
@@ -157,6 +168,7 @@ const RegularOrderDetails: React.FC<OrderDetailsProps> = ({
     order,
     provider: selectedDeliveryProvider!,
     onSuccess: syncShipmentStatus,
+    onChanged: handleChanged,
   });
 
   useEffect(() => {

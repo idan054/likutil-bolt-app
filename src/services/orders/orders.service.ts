@@ -11,6 +11,7 @@ import { JSONPath } from "jsonpath-plus";
 import { getApiConfig } from "../api/config";
 import { settingsStorage } from "../settings";
 import { assertOrderReady, getOrderBlockReason, isPickingStatus, OrderNotReadyError } from "./eligibility";
+import { assertSameParcel } from "./changedOrder";
 
 // Cache configuration
 const ITEMS_PER_PAGE = 15;
@@ -919,6 +920,8 @@ export const updateOrderStatus = async (
   note?: string,
   expectedStatus?: string,
   extraBody?: Record<string, unknown>,
+  /** The copy on the picker's screen: the order is not closed when the customer changed it since. */
+  seen?: OrderDetails,
 ): Promise<OrderDetails> => {
   const config = getApiConfig();
   const platform = config.platform;
@@ -940,6 +943,7 @@ export const updateOrderStatus = async (
     }
     // A second worker may already have advanced the shipment while we were reading.
     if (expectedStatus && current.status !== expectedStatus) return current;
+    if (seen && platform === "woo") assertSameParcel(seen, current);
     const response = await apiClient<any>({
       method: platform === "shopify" ? "PUT" : "POST",
       path: `${PLATFORM_ENDPOINTS[platform].orders}/${orderId}`,

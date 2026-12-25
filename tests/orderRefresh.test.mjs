@@ -12,6 +12,7 @@ let apiClient;
 let useProcessingOrders;
 let OrdersDashboard;
 let useOrderSearch;
+let useOrderCompletion;
 let renderer;
 let latest;
 let requests;
@@ -106,6 +107,7 @@ before(async () => {
   ({ useProcessingOrders } = await vite.ssrLoadModule("/src/hooks/useProcessingOrders.ts"));
   ({ OrdersDashboard } = await vite.ssrLoadModule("/src/components/dashboard/OrdersDashboard.tsx"));
   ({ useOrderSearch } = await vite.ssrLoadModule("/src/hooks/orders/useOrderSearch.ts"));
+  ({ useOrderCompletion } = await vite.ssrLoadModule("/src/hooks/useOrderCompletion.ts"));
 });
 
 beforeEach(async () => {
@@ -668,4 +670,41 @@ test('a late parent read cannot select an order after changing stores',async()=>
   await settle(()=>listedIds().includes(5));
   await act(async()=>{json(parentResponse,order(41));await opening;});
   assert.equal(renderer.root.findAllByType('OrderDetails').length,0);
+});
+
+test("an order whose items the customer changed is shown again and not closed on the first press", async () => {
+  const raw = (quantity, status = "processing") => ({ ...order(1, status), line_items: [{ id: 5, product_id: 70, quantity }] });
+  respond = (_request, response) => json(response, raw(1));
+  const opened = await service.getOrderById("1", true);
+  let shown = opened, closed = 0;
+  function Closing() {
+    latest = useOrderCompletion({ order: shown, onSuccess: () => { closed++; }, onChanged: (fresh) => { shown = fresh; } });
+    return null;
+  }
+  await act(async () => { renderer = create(React.createElement(Closing)); });
+  requests = [];
+  respond = (request, response) => json(response, raw(2, request.method === "GET" ? "processing" : "completed"));
+  await act(async () => { await latest.completeOrder(); });
+  assert.deepEqual(requests.map(({ method }) => method), ["GET"], "nothing is written for the old items");
+  assert.equal(closed, 0);
+  assert.equal(shown.line_items[0].quantity, 2);
+  await act(async () => { renderer.update(React.createElement(Closing)); });
+  await act(async () => { await latest.completeOrder(); });
+  assert.deepEqual(requests.map(({ method }) => method), ["GET", "GET", "POST"]);
+  assert.equal(closed, 1);
+});
+
+test("the list and the single order give the same parcel, and a Shopify store is not compared", async () => {
+  const { parcelMark } = await vite.ssrLoadModule("/src/services/orders/changedOrder.ts");
+  const raw = { ...order(1), customer_note: "Note", billing: { first_name: "A", phone: "050" },
+    shipping: { address_1: "Street 1", city: "City" }, shipping_lines: [{ method_id: "flat_rate", instance_id: "27", method_title: "Home" }],
+    line_items: [{ id: 5, product_id: 70, variation_id: 0, quantity: 1 }] };
+  respond = (_request, response) => json(response, [raw]);
+  const [listed] = (await service.getFilteredOrdersPage("processing")).orders;
+  respond = (_request, response) => json(response, raw);
+  assert.equal(parcelMark(listed), parcelMark(await service.getOrderById("1", true)));
+  fixture.config.platform = "shopify";
+  respond = (_request, response) => json(response, { id: 1, financial_status: "paid", line_items: [], shipping_address: { city: "New" } });
+  const updated = await service.updateOrderStatus("1", "completed", undefined, undefined, undefined, listed);
+  assert.equal(updated.id, 1);
 });

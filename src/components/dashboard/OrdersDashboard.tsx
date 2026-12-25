@@ -311,6 +311,7 @@ export const OrdersDashboard: React.FC = () => {
                 onComplete={handleOrderComplete}
                 onOpenParent={openAdditionParent}
                 onReload={reloadSelectedOrder}
+                onChanged={handleSearchOrder}
               />
             ) : (
               <div className="flex items-center justify-center min-h-[320px] md:h-[800px] bg-gray-50 rounded-lg border-2 border-dashed border-gray-300 md:mr-5">

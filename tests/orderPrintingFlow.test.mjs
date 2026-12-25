@@ -137,9 +137,15 @@ after(async () => {
 });
 
 const mount = async (currentOrder = order) => {
-  await act(async () => { renderer = create(React.createElement(OrderDetails, {
-    order: currentOrder, onReset: () => { resets++; }, onComplete: () => { completions++; },
-  })); });
+  // Like the dashboard: the screen keeps the copy it was opened with, until it is told about a newer one.
+  const Screen = () => {
+    const [shown, setShown] = React.useState(currentOrder);
+    fixture.shown = shown;
+    return React.createElement(OrderDetails, {
+      order: shown, onReset: () => { resets++; }, onComplete: () => { completions++; }, onChanged: setShown,
+    });
+  };
+  await act(async () => { renderer = create(React.createElement(Screen)); });
   await settle(() => requests.some(({url})=>url.startsWith('/api/delivery-status')));
   await act(async () => { await new Promise(resolve=>setTimeout(resolve,20)); });
 };
@@ -655,4 +661,75 @@ test('completed carrier checks show an unlinked candidate and a fresh check time
   assert.ok(JSON.stringify(renderer.toJSON()).includes('בעיית תקשורת בבדיקה החדשה'),'An earlier successful check must not hide a new connection failure');
   assert.ok(checkedText(),'Earlier evidence retains its actual previous check time');
   assert.equal(requests.some(({url})=>url.startsWith('/api/create-delivery') || url.startsWith('/api/cancel-delivery')),false);
+});
+
+const sentToCourier = () => requests.filter(({ url }) => url.startsWith("/api/create-delivery"));
+const customerSaved = (changed) => {
+  respond = (request, response, body) => request.url.startsWith("/api/create-delivery")
+    ? json(response, delivery)
+    : json(response, { ...changed, status: body?.status ?? "processing" });
+};
+const pressShip = async () => {
+  await act(async () => button("הפק משלוח בCarrier").props.onClick());
+  await settle(() => fixture.messages.length > 0);
+};
+
+test("an address the customer changed while the order was open is shown first and goes out on the second press", async () => {
+  await mount();
+  customerSaved({ ...order, customer_note: "Leave at the door",
+    shipping: { ...order.shipping, address_1: "New Street 9", city: "New City", phone: "0527654321" } });
+  await pressShip();
+  assert.equal(sentToCourier().length, 0, "the old address must never reach the courier");
+  assert.equal(tabs[0].closed, true);
+  assert.equal(resets, 0);
+  assert.match(fixture.messages[0], /הלקוח עדכן את ההזמנה/);
+  assert.equal(fixture.shown.shipping.address_1, "New Street 9");
+  assert.equal(button("הפק משלוח בCarrier").props.disabled, false, "nothing was sent, so nothing is blocked");
+  await ship();
+  assert.equal(sentToCourier().length, 1);
+  const sent = JSON.stringify(sentToCourier()[0].body);
+  assert.ok(sent.includes("New Street 9") && sent.includes("New City") && sent.includes("Leave at the door"));
+  assert.equal(sentToCourier()[0].body.billing.phone, "0527654321", "the courier calls the number the customer just gave");
+  assert.equal(sent.includes("Street 1"), false);
+});
+
+test("a changed phone, note, item, quantity or delivery method also stops before the courier", async () => {
+  const item = { id: 5, product_id: 70, variation_id: 0, quantity: 1, name: "Spool" };
+  const line = { method_id: "flat_rate", instance_id: "27", method_title: "Home" };
+  const opened = { ...order, line_items: [item], shipping_lines: [line] };
+  for (const change of [
+    { shipping: { ...order.shipping, phone: "0527654321" } },
+    { customer_note: "Call first" },
+    { line_items: [{ ...item, quantity: 2 }] },
+    { line_items: [{ ...item, product_id: 71 }] },
+    { line_items: [item, { ...item, id: 6, product_id: 72 }] },
+    { shipping_lines: [{ ...line, method_id: "local_pickup", instance_id: "3" }] },
+  ]) {
+    if (renderer) await act(async () => renderer.unmount());
+    requests = []; tabs = []; fixture.messages = []; savedResponses.clear();
+    customerSaved(opened);
+    await mount(opened);
+    customerSaved({ ...opened, ...change });
+    await pressShip();
+    assert.equal(sentToCourier().length, 0, JSON.stringify(change));
+    assert.match(fixture.messages[0], /הלקוח עדכן את ההזמנה/);
+  }
+});
+
+test("a change that is not part of the parcel does not hold it back", async () => {
+  await mount();
+  customerSaved({ ...order, total: "999", date_modified_gmt: "2026-09-28T09:00:00", payment_method_title: "Card",
+    s3_carrier: { use: "negev" }, shipping: { ...order.shipping, first_name: " Test ", company: "Any" } });
+  await ship();
+  assert.equal(sentToCourier().length, 1);
+  assert.equal(fixture.messages.some((message) => /הלקוח עדכן/.test(message)), false);
+});
+
+test("while the card of an addition is being charged, an order that was opened earlier does not leave without it", async () => {
+  await mount();
+  customerSaved({ ...order, s3_addition_hold: true });
+  await pressShip();
+  assert.equal(sentToCourier().length, 0);
+  assert.equal(tabs[0].closed, true);
+  assert.match(fixture.messages[0], /תוספת להזמנה נמצאת בחיוב/);
 });

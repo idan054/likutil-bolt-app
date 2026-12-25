@@ -3,6 +3,8 @@ import { createDeliveryTask } from './api/delivery';
 import { mapOrderToDeliveryTask } from './mappers';
 import type { DeliveryTaskResponse } from './types';
 import { getOrderById, updateOrderMeta } from '../orders/orders.service';
+import { assertSameParcel } from '../orders/changedOrder';
+import { getApiConfig } from '../api/config';
 import { siteCarrierForProvider } from '../../utils/siteCarrier';
 
 interface CreateDeliveryParams {
@@ -36,7 +38,9 @@ export const createDelivery = async ({
 
   // Revalidate approval on the server before any carrier request, even for an old open screen.
   // A failed read stops here; shipment creation is never retried automatically.
-  await getOrderById(String(order.id), true);
+  const fresh = await getOrderById(String(order.id), true);
+  // The picker sees the new address (or items) before anything goes to the courier.
+  if (getApiConfig().platform === 'woo') assertSameParcel(order, fresh);
 
   console.log('[delivery.service] Creating delivery:', { 
     orderId: order.id,

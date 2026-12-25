@@ -17,18 +17,21 @@ import { getReprintLabelUrl, getShipmentLabelUrl } from "../utils/shippingLabel"
 import { getDeliveryCity } from "../services/delivery/mappers";
 import { settingsStorage } from "../services/settings";
 import { isValidDeliveryTaskResponse } from "../services/delivery/validation/response";
+import { OrderChangedError } from "../services/orders/changedOrder";
 import { cancelDeliveryShipment, getShipmentState, ShipmentBlockedError } from "../services/delivery/api/delivery";
 
 interface UseDeliveryCreationProps {
   order?: OrderDetails;
   provider: string;
   onSuccess: (labelOpened: boolean) => void | Promise<void>;
+  onChanged: (fresh: OrderDetails) => void;
 }
 
 export const useDeliveryCreation = ({
   order,
   provider,
   onSuccess,
+  onChanged,
 }: UseDeliveryCreationProps) => {
   const [isCreating, setIsCreating] = useState(false);
   const [isCancelling, setIsCancelling] = useState(false);
@@ -258,7 +261,10 @@ export const useDeliveryCreation = ({
     } catch (error) {
       labelTab?.close();
       setAdditionalRevision(null);
-      if (error instanceof ShipmentBlockedError) {
+      if (error instanceof OrderChangedError) {
+        // Nothing was sent to the courier, so the button stays open for the second press.
+        onChanged(error.fresh);
+      } else if (error instanceof ShipmentBlockedError) {
         setShipmentState(error.shipment);
         setShipmentBlocked(error.shipment.blocked);
         setShipmentMessage(error.message);
