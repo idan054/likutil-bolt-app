@@ -14,6 +14,7 @@ const REASONS: Record<string, string> = {
   refunded: "בהזמנה יש החזר כספי. הפיצול נעשה במשרד.",
   already_child: "זו כבר הזמנת-בת.",
   not_retail: "הזמנה עסקית או תוספת. הפיצול נעשה במשרד.",
+  together: "הלקוח בחר לקבל הכול במשלוח אחד.",
 };
 
 const STATUS_HE: Record<string, string> = {
@@ -35,7 +36,7 @@ export const BackorderSplitBar: React.FC<Props> = ({ order, onSplit }) => {
   if (!split) return null;
 
   const moved = split.children.length > 0;
-  if (!split.can_split && !moved && !split.parent) return null;
+  if (!split.can_split && !moved && !split.parent && !split.promise_line) return null;
 
   const waitingText = split.waiting.map((w) => `${w.name} ×${w.qty}`).join(", ");
 
@@ -64,13 +65,15 @@ export const BackorderSplitBar: React.FC<Props> = ({ order, onSplit }) => {
   if (split.parent) {
     return (
       <div dir="rtl" className="my-3 rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-sm text-sky-900">
-        הזמנת-בת של #{split.parent.number}. שולמה שם.
+        <div>הזמנת-בת של #{split.parent.number}. שולמה שם.</div>
+        {split.promise_line && <div className="font-semibold">{split.promise_line}</div>}
       </div>
     );
   }
 
   return (
     <div dir="rtl" className="my-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900 space-y-2">
+      {split.promise_line && <div className="font-semibold">{split.promise_line}</div>}
       {split.can_split && (
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>

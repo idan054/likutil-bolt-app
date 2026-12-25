@@ -86,6 +86,8 @@ export interface BackorderSplit {
   moved_qty: Record<string, number>;
   children: Array<{ id: number; number: string; status: string }>;
   parent: { id: number; number: string } | null;
+  /** מתי נרכש ומה נאמר ללקוח על המועד, מוכן לתצוגה. ריק כשאין מוצר שמחכה. */
+  promise_line: string;
 }
 
 export interface OrderSummary {

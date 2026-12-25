@@ -182,6 +182,7 @@ const parseBackorderSplit = (raw: any): BackorderSplit | null => {
     moved_qty: raw.moved_qty && typeof raw.moved_qty === "object" ? raw.moved_qty : {},
     children: Array.isArray(raw.children) ? raw.children : [],
     parent: raw.parent && raw.parent.id ? raw.parent : null,
+    promise_line: typeof raw.promise?.line === "string" ? raw.promise.line : "",
   };
 };
 
