@@ -39,6 +39,8 @@ export interface PickupState {
   on_by?: string | null;
   /** What on the site and around it reads the signal once the switch is on; empty while nothing does. */
   acts?: string[];
+  /** A short mark per open order status; it changes when an order in that status enters, leaves or changes. */
+  queue?: Record<string, string>;
 }
 
 const CARRIER_NAMES: Record<PickupCarrier, string> = {

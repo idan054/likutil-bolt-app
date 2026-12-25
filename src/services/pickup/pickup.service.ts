@@ -1,16 +1,32 @@
 import { apiClient } from "../api/client";
+import { getApiConfig } from "../api/config";
 import { ApiError } from "../api/types";
 import { isPickupState, type PickupCarrier, type PickupMode, type PickupState } from "../../utils/pickupSignal";
 
 const PICKUP_PATH = "/s3/pickup";
 
+let lastRead: { baseUrl?: string; at: number; state: PickupState } | null = null;
+let running: { baseUrl?: string; read: Promise<PickupState> } | null = null;
+
+/** Every answer of the route, to a read or to a press, is the newest state there is. */
 const readState = (response: unknown): PickupState => {
   if (!isPickupState(response)) throw new Error("מצב האיסוף שהתקבל מהחנות אינו תקין.");
+  lastRead = { baseUrl: getApiConfig()?.baseUrl, at: Date.now(), state: response };
   return response;
 };
 
 export const getPickupState = async (signal?: AbortSignal): Promise<PickupState> =>
   readState(await apiClient<unknown>({ method: "GET", path: PICKUP_PATH, signal, cache: "no-store" }));
+
+/** The state another part of the screen read less than `maxAgeMs` ago, or a new read that everyone waiting shares. */
+export const getRecentPickupState = (maxAgeMs: number): Promise<PickupState> => {
+  const baseUrl = getApiConfig()?.baseUrl;
+  if (lastRead && lastRead.baseUrl === baseUrl && Date.now() - lastRead.at < maxAgeMs) return Promise.resolve(lastRead.state);
+  if (running && running.baseUrl === baseUrl) return running.read;
+  const read = getPickupState().finally(() => { if (running?.read === read) running = null; });
+  running = { baseUrl, read };
+  return read;
+};
 
 export const sendPickup = async (
   carrier: PickupCarrier | "all",

@@ -377,6 +377,70 @@ test("periodic refresh removes orders changed by another worker", async () => {
   assert.equal(renderer.root.findByType("ProcessingOrdersCounter").props.loadedCount, 0);
 });
 
+const pickupState = (queue) => ({ v: 1, on: false, day: "2026-12-25", now: "2026-12-25T10:00:00+02:00", delivery_day: false,
+  promise_hour: 11, remind_from: "11:30", ceiling_hour: 14, carriers: {}, ...(queue ? { queue } : {}) });
+const orderReads = () => requests.filter((request) => request.url.includes("/orders?")).length;
+const markReads = () => requests.filter((request) => request.url.endsWith("/s3/pickup")).length;
+const tickAfter = async (ms, clock) => {
+  clock.offset += ms;
+  await act(async () => { for (const tick of intervals) tick(); await new Promise((resolve) => setTimeout(resolve, 60)); });
+};
+const withClock = async (hour, run) => {
+  const RealDate = Date;
+  const base = new RealDate(2026, 11, 25, hour, 0, 0).getTime();
+  const start = RealDate.now();
+  const clock = { offset: 0 };
+  const now = () => base + clock.offset + (RealDate.now() - start);
+  globalThis.Date = class extends RealDate { constructor(...args) { super(...(args.length ? args : [now()])); } static now() { return now(); } };
+  try { await run(clock); } finally { globalThis.Date = RealDate; }
+};
+
+test("the queue is read again only when the site's mark for it changed", async () => withClock(10, async (clock) => {
+  let mark = "1-111";
+  respond = (request, response) => json(response, request.url.endsWith("/s3/pickup") ? pickupState({ processing: mark, "on-hold": "9-9" }) : [order(1)]);
+  await mountDashboard();
+  await tickAfter(30_000, clock);
+  const before = orderReads();
+  await tickAfter(30_000, clock);
+  await tickAfter(30_000, clock);
+  assert.equal(orderReads(), before, "an unchanged queue is not read again");
+  assert.equal(markReads(), 3);
+  mark = "2-222";
+  respond = (request, response) => json(response, request.url.endsWith("/s3/pickup") ? pickupState({ processing: mark }) : [order(1), order(2)]);
+  await tickAfter(30_000, clock);
+  assert.ok(orderReads() > before, "a changed queue is read");
+  await tickAfter(30_000, clock);
+  const settled = orderReads();
+  await tickAfter(5 * 60_000, clock);
+  assert.ok(orderReads() > settled, "the whole queue is still read every five minutes");
+}));
+
+test("a shop whose site gives no mark keeps the full read, and a missing route is asked once", async () => withClock(10, async (clock) => {
+  respond = (request, response) => request.url.endsWith("/s3/pickup") ? json(response, { code: "rest_no_route" }, 404) : json(response, [order(1)]);
+  await mountDashboard();
+  await tickAfter(30_000, clock);
+  const first = orderReads();
+  await tickAfter(30_000, clock);
+  assert.ok(orderReads() > first);
+  assert.equal(markReads(), 1);
+}));
+
+test("a screen nobody touched at night checks every five minutes, and a touch wakes it", async () => withClock(2, async (clock) => {
+  respond = (request, response) => json(response, request.url.endsWith("/s3/pickup") ? pickupState({ processing: "1-1" }) : [order(1)]);
+  await mountDashboard();
+  await act(async () => window.dispatchEvent(new Event("pointerdown")));
+  await tickAfter(30_000, clock);
+  assert.equal(markReads(), 1);
+  await tickAfter(31 * 60_000, clock);
+  const rested = markReads();
+  for (let i = 0; i < 8; i++) await tickAfter(30_000, clock);
+  assert.equal(markReads(), rested, "no checks during the rest");
+  await tickAfter(70_000, clock);
+  assert.equal(markReads(), rested + 1);
+  await act(async () => { clock.offset += 60_000; window.dispatchEvent(new Event("pointerdown")); await new Promise((resolve) => setTimeout(resolve, 60)); });
+  assert.equal(markReads(), rested + 2);
+}));
+
 test("background updates pause while an order is open and returning to the list refreshes", async () => {
   await mountDashboard();
   await act(async () => renderer.root.findByType("OrdersList").props.onSelectOrder("1"));

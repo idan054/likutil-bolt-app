@@ -20,6 +20,9 @@ import { analytics } from "../../services/analytics";
 import { isPickingStatus } from "../../services/orders/eligibility";
 import { getOrderById } from "../../services/orders/orders.service";
 import { getPickingRoute } from "../../config/pickingRoutes";
+import { getRecentPickupState, isPickupRouteMissing } from "../../services/pickup/pickup.service";
+import { isQuietTime, queueMark, QUIET_CHECK_MS, shouldReadQueue } from "../../utils/queueWatch";
+import { lastTouchAt } from "../../utils/activity";
 
 
 export const OrdersDashboard: React.FC = () => {
@@ -80,28 +83,60 @@ export const OrdersDashboard: React.FC = () => {
 
   // Poll only the list view: replacing an open order could discard a draft or
   // close a shipment/printing flow. Returning to the list always refreshes it.
+  // Every 30 seconds the screen asks the site one short question, "did this queue change?", and reads
+  // the whole queue only when it did (see utils/queueWatch).
+  const isWooStore = settings?.authType !== "shopify";
+  const noQueueMarks = useRef("");
   useEffect(() => {
     if (selectedOrderId) {
       cancelOrdersRefresh();
       return;
     }
-    const refresh = () => {
-      if (document.visibilityState === "visible" && navigator.onLine) {
-        // Join a running read: restarting it on every focus event kept the list empty.
-        void refetchOrders("background");
+    let stopped = false;
+    let seen: string | null = null;
+    let lastFullAt = 0;
+    let lastCheckAt = Date.now();
+    const canRead = () => !stopped && document.visibilityState === "visible" && navigator.onLine;
+    const check = async () => {
+      if (!canRead()) return;
+      lastCheckAt = Date.now();
+      let mark: string | null = null;
+      if (isWooStore && noQueueMarks.current !== orderScope) {
+        try {
+          mark = queueMark((await getRecentPickupState(20_000)).queue, selectedStatus);
+        } catch (error) {
+          // A site without the route is not asked again; any other failure falls back to a full read.
+          if (isPickupRouteMissing(error)) noQueueMarks.current = orderScope;
+        }
+        if (!canRead()) return;
       }
+      if (!shouldReadQueue({ mark, seen, lastFullAt, now: Date.now() })) return;
+      seen = mark;
+      lastFullAt = Date.now();
+      // Join a running read: restarting it on every focus event kept the list empty.
+      void refetchOrders("background");
     };
-    const interval = window.setInterval(refresh, 30_000);
+    const refresh = () => { void check(); };
+    const timed = () => {
+      if (isQuietTime(new Date(), lastTouchAt()) && Date.now() - lastCheckAt < QUIET_CHECK_MS) return;
+      refresh();
+    };
+    // The first touch of a screen that rested overnight refreshes it at once.
+    const wake = () => { if (Date.now() - lastCheckAt >= 45_000) refresh(); };
+    const interval = window.setInterval(timed, 30_000);
     window.addEventListener("online", refresh);
     window.addEventListener("focus", refresh);
+    window.addEventListener("pointerdown", wake);
     document.addEventListener("visibilitychange", refresh);
     return () => {
+      stopped = true;
       window.clearInterval(interval);
       window.removeEventListener("online", refresh);
       window.removeEventListener("focus", refresh);
+      window.removeEventListener("pointerdown", wake);
       document.removeEventListener("visibilitychange", refresh);
     };
-  }, [selectedOrderId, refetchOrders, cancelOrdersRefresh]);
+  }, [selectedOrderId, selectedStatus, isWooStore, orderScope, refetchOrders, cancelOrdersRefresh]);
 
   // Handle browser history
   useEffect(() => {
