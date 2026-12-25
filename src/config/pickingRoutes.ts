@@ -10,13 +10,17 @@ const yAccessInG = 24;
 
 const spider3dRoute: PickingRoute = {
   // One cart: compartment 1 holds 18 spools, 2 and 3 hold 12, 4 and 5 hold 10 (a spool = 1 kg).
+  // 6 and 7 are small baskets for an order of one or two items, two spools at most, used when the picker asks for 6 or 7 orders.
   cart: [
     { number: 1, capacityKg: 18 },
     { number: 2, capacityKg: 12 },
     { number: 3, capacityKg: 12 },
     { number: 4, capacityKg: 10 },
     { number: 5, capacityKg: 10 },
+    { number: 6, capacityKg: 2, maxItems: 2 },
+    { number: 7, capacityKg: 2, maxItems: 2 },
   ],
+  smallPartCode: /^(?:EE|AA|E|R|Q)-?\d/i,
   checkUrl: "https://www.spider3d.co.il/snap/?pick=",
   skuSeparator: /[\s/,+-]+/,
   locationPattern: /^(?<code>(?<face>[A-Z]?)(?<level>[1-9])(?<position>\d{2}))\.?$/i,

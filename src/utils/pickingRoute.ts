@@ -11,7 +11,9 @@ export interface PickingRoute {
   locationPattern: RegExp;
   layout?: WarehouseLayout;
   /** The picking cart's compartments, for picking several orders in one walk. */
-  cart?: readonly { number: number; capacityKg: number }[];
+  cart?: readonly { number: number; capacityKg: number; maxItems?: number }[];
+  /** Codes of the racks that hold spare parts and accessories, small enough for the cart's baskets. */
+  smallPartCode?: RegExp;
   /** The store's own camera check of one picked order; the order id is appended. */
   checkUrl?: string;
 }
@@ -32,11 +34,14 @@ interface Shelf {
   overflow: boolean;
 }
 
-const pickingLocationForSku = (sku: string, route: PickingRoute) => {
+// "B-117" is shelf B117: a second product on a shelf is written with a hyphen, because the store wants unique SKUs.
+const joinFace = (sku: string) => sku.replace(/\b([A-Z])-(?=\d{3}\b)/gi, "$1");
+
+export const pickingLocationForSku = (sku: string, route: PickingRoute) => {
   if (typeof sku !== "string" || !sku.trim()) return undefined;
 
   const shelves: Shelf[] = [];
-  const tokens = sku.trim().split(route.skuSeparator).filter(Boolean);
+  const tokens = joinFace(sku.trim()).split(route.skuSeparator).filter(Boolean);
   for (const token of tokens) {
     const parts = route.locationPattern.exec(token)?.groups;
     if (!parts?.code) return undefined;

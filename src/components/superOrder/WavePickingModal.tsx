@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from "react";
 import { X, Check, ChevronRight, AlertTriangle, ShoppingCart, MapPin, History, Camera } from "lucide-react";
 import type { OrderSummary } from "../../types/order";
 import type { PickingRoute } from "../../utils/pickingRoute";
-import { buildPickingWave, type CartCell, type PickingWave } from "../../utils/pickingWave";
+import { buildPickingWave, waveStops, type CartCell } from "../../utils/pickingWave";
 
 type Mark = "picked" | "missing";
 
@@ -16,6 +16,9 @@ interface DoneWave {
 }
 
 interface SavedWave {
+  /** How many orders the picker takes on one walk; kept on this device from wave to wave. */
+  size?: number;
+  /** The orders on the cart, from the moment the walk started; empty while the picker still chooses. */
   orderIds: number[];
   /** The compartments of the wave on the cart, kept so they survive the orders leaving the waiting list. */
   cells?: CellRecord[];
@@ -38,6 +41,8 @@ interface WavePickingModalProps {
   onOpenOrder?: (orderId: number) => void;
 }
 
+const DEFAULT_SIZE = 5;
+
 const today = () => new Date().toLocaleDateString("en-CA");
 
 const readSaved = (key: string): SavedWave | null => {
@@ -56,8 +61,8 @@ const writeSaved = (key: string, value: SavedWave) => {
 const nowTime = () => new Date().toLocaleTimeString("he-IL", { hour: "2-digit", minute: "2-digit" });
 
 // Waves saved before compartments were recorded kept their orders in compartment order (1, 2, 3...).
-const cellsOf = (saved: SavedWave): CellRecord[] =>
-  saved.cells ?? saved.orderIds.map((orderId, index) => ({ cell: index + 1, orderId, orderNumber: orderId }));
+const cellsOf = ({ cells, orderIds }: Pick<SavedWave, "cells" | "orderIds">): CellRecord[] =>
+  cells ?? orderIds.map((orderId, index) => ({ cell: index + 1, orderId, orderNumber: orderId }));
 
 const customerName = (order: OrderSummary) =>
   [order.billing?.first_name, order.billing?.last_name].filter(Boolean).join(" ");
@@ -125,38 +130,46 @@ export const WavePickingModal: React.FC<WavePickingModalProps> = ({ orders, rout
     // A picked cart stays at the packing table until "הגל הבא", even after some of its orders were packed.
     if (saved?.packing && saved.orderIds.length) return { ...saved, done };
     // Resume a wave in progress only while all its orders are still waiting.
-    if (saved?.orderIds.length && saved.orderIds.every(id => byId.has(id))) return { ...saved, done };
+    if (saved?.started && saved.orderIds.length && saved.orderIds.every(id => byId.has(id))) return { ...saved, done };
     // A picked wave whose orders moved on (packed, shipped) becomes the previous wave instead of being lost.
     const last = saved?.started && saved.orderIds.length ? { at: nowTime(), cells: cellsOf(saved) } : saved?.last;
     const ids = saved?.started ? [...done.ids, ...saved.orderIds] : done.ids;
-    return { orderIds: [], index: 0, started: false, marks: {}, done: { date: done.date, ids }, last };
+    return { size: saved?.size, orderIds: [], index: 0, started: false, marks: {}, done: { date: done.date, ids }, last };
   });
 
-  const wave: PickingWave = useMemo(() => {
-    if (state.orderIds.length) {
-      const byId = new Map(orders.map(order => [order.id, order]));
-      const inWave = state.orderIds.map(id => byId.get(id)).filter((order): order is OrderSummary => Boolean(order));
-      const rest = orders.filter(order => !state.orderIds.includes(order.id) && !state.done.ids.includes(order.id));
-      const built = buildPickingWave(inWave, route, route.cart);
-      const others = buildPickingWave(rest, route, route.cart);
-      return { ...built, oversize: others.oversize, waiting: rest.length - others.oversize.length };
-    }
-    return buildPickingWave(orders.filter(order => !state.done.ids.includes(order.id)), route, route.cart);
-  }, [orders, route, state.orderIds, state.done.ids]);
+  const maxSize = route.cart.length;
+  const size = Math.min(maxSize, Math.max(1, state.size ?? DEFAULT_SIZE));
+  const { orderIds, cells } = state;
+  const onCart = orderIds.length > 0;
 
-  useEffect(() => {
-    if (!state.orderIds.length && wave.cells.length) {
-      setState(prev => ({
-        ...prev,
-        orderIds: wave.cells.map(entry => entry.order.id),
-        cells: wave.cells.map(({ cell, order }) => ({ cell: cell.number, orderId: order.id, orderNumber: order.order_number ?? order.id, name: customerName(order) })),
-      }));
-    }
-  }, [state.orderIds.length, wave.cells]);
+  // The next cart follows the slider and the waiting orders until the walk starts; then its compartments are fixed.
+  const wave = useMemo(
+    () => onCart ? undefined : buildPickingWave(orders.filter(order => !state.done.ids.includes(order.id)), route, size),
+    [onCart, orders, route, size, state.done.ids],
+  );
+  const stops = useMemo(() => {
+    if (wave) return waveStops(wave.cells, route);
+    const byId = new Map(orders.map(order => [order.id, order]));
+    return waveStops(cellsOf({ cells, orderIds }).flatMap(({ cell, orderId }) => {
+      const order = byId.get(orderId);
+      return order ? [{ cell: { number: cell }, order }] : [];
+    }), route);
+  }, [wave, orders, route, cells, orderIds]);
+
+  const start = () => {
+    if (!wave) return;
+    setState(prev => ({
+      ...prev,
+      size,
+      started: true,
+      index: 0,
+      orderIds: wave.cells.map(entry => entry.order.id),
+      cells: wave.cells.map(({ cell, order }) => ({ cell: cell.number, orderId: order.id, orderNumber: order.order_number ?? order.id, name: customerName(order) })),
+    }));
+  };
 
   useEffect(() => { writeSaved(storageKey, state); }, [state, storageKey]);
 
-  const stops = wave.stops;
   const finished = Boolean(state.packing) || (state.started && state.index >= stops.length);
   const stop = stops[Math.min(state.index, stops.length - 1)];
 
@@ -188,6 +201,7 @@ export const WavePickingModal: React.FC<WavePickingModalProps> = ({ orders, rout
 
   const nextWave = () => {
     setState(prev => ({
+      size: prev.size,
       orderIds: [],
       index: 0,
       started: false,
@@ -242,7 +256,7 @@ export const WavePickingModal: React.FC<WavePickingModalProps> = ({ orders, rout
             </div>
           )}
 
-          {!showLast && !finished && !wave.cells.length && (
+          {!showLast && wave && !wave.cells.length && (
             <div className="text-center py-10 text-gray-600">
               <p className="text-lg font-medium">אין הזמנות לליקוט מרוכז</p>
               {wave.oversize.length > 0 && (
@@ -251,8 +265,32 @@ export const WavePickingModal: React.FC<WavePickingModalProps> = ({ orders, rout
             </div>
           )}
 
-          {!showLast && wave.cells.length > 0 && !state.started && (
+          {!showLast && wave && wave.cells.length > 0 && (
             <div className="space-y-3">
+              <div className="rounded-lg border border-blue-200 bg-blue-50 px-4 pt-3 pb-2">
+                <label htmlFor="wave-size" className="flex items-center justify-between text-lg font-semibold">
+                  כמה הזמנות ללקט יחד
+                  <span className="text-3xl font-bold text-blue-700">{size}</span>
+                </label>
+                <input
+                  id="wave-size"
+                  type="range"
+                  min={1}
+                  max={maxSize}
+                  step={1}
+                  value={size}
+                  onChange={event => setState(prev => ({ ...prev, size: Number(event.target.value) }))}
+                  className="w-full h-10 accent-blue-600 cursor-pointer"
+                />
+                <div className="flex justify-between px-1 text-sm text-gray-600" aria-hidden="true">
+                  {Array.from({ length: maxSize }, (_, index) => <span key={index} className="w-3 text-center">{index + 1}</span>)}
+                </div>
+              </div>
+              {wave.cells.length < size && (
+                <p className="text-sm text-amber-800">
+                  בעגלה {wave.cells.length} מתוך {size}: {wave.waiting > 0 ? "שאר ההזמנות גדולות מהתאים הפנויים" : "אין עוד הזמנות ממתינות"}
+                </p>
+              )}
               <p className="text-gray-700">סמן את התאים בעגלה לפני שיוצאים:</p>
               {wave.cells.map(({ cell, order, loadKg }) => (
                 <div key={cell.number} className="flex items-center gap-4 rounded-lg border border-gray-200 p-3">
@@ -263,7 +301,7 @@ export const WavePickingModal: React.FC<WavePickingModalProps> = ({ orders, rout
                     <div className="text-lg font-semibold">הזמנה #{order.order_number ?? order.id}</div>
                     <div className="text-sm text-gray-500">{customerName(order)}</div>
                   </div>
-                  <div className="text-sm text-gray-500 text-left">{loadKg} מתוך {cell.capacityKg} גלילים</div>
+                  <div className="text-sm text-gray-500 text-left">{cell.maxItems ? "סלסלה קטנה" : `${loadKg} מתוך ${cell.capacityKg} גלילים`}</div>
                 </div>
               ))}
               <p className="text-sm text-gray-500">
@@ -335,9 +373,9 @@ export const WavePickingModal: React.FC<WavePickingModalProps> = ({ orders, rout
               חזרה לליקוט
             </button>
           )}
-          {!showLast && wave.cells.length > 0 && !state.started && (
+          {!showLast && wave && wave.cells.length > 0 && (
             <button
-              onClick={() => setState(prev => ({ ...prev, started: true, index: 0 }))}
+              onClick={start}
               disabled={!stops.length}
               className="flex-1 py-3 rounded-lg bg-blue-600 text-white text-lg font-semibold hover:bg-blue-700 disabled:opacity-50"
             >
@@ -384,7 +422,7 @@ export const WavePickingModal: React.FC<WavePickingModalProps> = ({ orders, rout
               </div>
             </div>
           )}
-          {!showLast && !finished && !wave.cells.length && (
+          {!showLast && wave && !wave.cells.length && (
             <button onClick={onClose} className="flex-1 py-3 rounded-lg border border-gray-300 text-gray-700">סגור</button>
           )}
         </div>

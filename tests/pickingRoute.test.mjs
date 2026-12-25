@@ -117,7 +117,12 @@ test("when both ends are reachable, short trips can cover a third aisle without 
   assert.deepEqual(walk.order, [0, 3, 1, 2]);
 });
 
-test("an unmapped shelf in an incomplete layout keeps the known fallback order", () => {
-  const rows = orderItemsForPicking([line(1, "A401"), line(2, "G129"), line(3, "A103")], route);
-  assert.deepEqual(codes(rows), ["G129", "A103", "A401"]);
+test("a shelf past the mapped end of its row is visited at that end and does not spoil the walk", () => {
+  const rows = orderItemsForPicking([line(1, "X105"), line(2, "G129"), line(3, "A103"), line(4, "H209")], route);
+  assert.deepEqual(codes(rows), ["A103", "H209", "G129", "X105"]);
+});
+
+test("a hyphen inside a shelf code still points to that shelf", () => {
+  const rows = orderItemsForPicking([line(1, "EE-117"), line(2, "C-106"), line(3, "B-117"), line(4, "C106")], route);
+  assert.deepEqual(codes(rows), ["B117", "C106", "C106", undefined]);
 });

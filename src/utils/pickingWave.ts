@@ -1,6 +1,6 @@
 import type { LineItem, OrderSummary } from "../types/order";
-import { orderItemsForPicking, type PickingLocation, type PickingRoute } from "./pickingRoute";
-import { planWarehouseWalk } from "./warehouseWalk";
+import { orderItemsForPicking, pickingLocationForSku, type PickingLocation, type PickingRoute } from "./pickingRoute";
+import { warehouseWalkDistance, type NeededShelf } from "./warehouseWalk";
 import { getOrderDeliveryBadgeType } from "./shippingMethod";
 import { siteDeliveryType } from "./siteCarrier";
 import { getOrderItemAddons } from "./orderItemAddons";
@@ -9,6 +9,15 @@ import { getOrderItemAddons } from "./orderItemAddons";
 export interface CartCell {
   number: number;
   capacityKg: number;
+  /** A small basket: it takes only an order of up to this many spools and small parts. */
+  maxItems?: number;
+}
+
+interface CartOrder {
+  order: OrderSummary;
+  loadKg: number;
+  /** How many items the order has when all of them are small; undefined when one of them needs more room. */
+  smallItems?: number;
 }
 
 export interface WaveCell {
@@ -38,7 +47,6 @@ export interface WaveStop {
 
 export interface PickingWave {
   cells: WaveCell[];
-  stops: WaveStop[];
   /** Orders heavier than the largest compartment: they are picked one by one from the order screen. */
   oversize: { order: OrderSummary; loadKg: number }[];
   /** Orders still waiting after this wave (not counting the oversize ones). */
@@ -46,10 +54,11 @@ export interface PickingWave {
 }
 
 // A filament spool weighs one kilogram; spare parts and accessories are small enough to ignore.
-const isFilament = (name: string) => /פילמנט|filament/i.test(name);
+const spoolsPerUnit = (name: string) =>
+  Number(/חבילת (\d+) גלילים/.exec(name)?.[1] ?? (/פילמנט|filament/i.test(name) ? 1 : 0));
 
 export const itemLoadKg = (item: Pick<LineItem, "name" | "quantity">) =>
-  isFilament(item.name ?? "") ? Math.max(0, Number(item.quantity) || 0) : 0;
+  spoolsPerUnit(item.name ?? "") * Math.max(0, Number(item.quantity) || 0);
 
 export const orderLoadKg = (order: OrderSummary) =>
   order.line_items.reduce((sum, item) => sum + itemLoadKg(item), 0);
@@ -76,31 +85,50 @@ const pickLines = (order: OrderSummary) =>
     })),
   ]);
 
-/** Each order gets its own compartment: the heaviest order the largest one. Undefined when they do not fit. */
-export const assignCells = (orders: readonly { order: OrderSummary; loadKg: number }[], cells: readonly CartCell[]) => {
+/** The items of an order made only of spools and small parts; anything else (a printer, a dryer, an unknown code) needs room. */
+const smallItems = (order: OrderSummary, route: PickingRoute) => {
+  const items = pickLines(order).map(line => line.item);
+  return items.every(item => itemLoadKg(item) > 0 || route.smallPartCode?.test(item.sku ?? ""))
+    ? items.reduce((sum, item) => sum + (Number(item.quantity) || 0), 0)
+    : undefined;
+};
+
+const fits = ({ loadKg, smallItems = Infinity }: CartOrder, { capacityKg, maxItems = Infinity }: CartCell) =>
+  loadKg <= capacityKg && (maxItems === Infinity || smallItems <= maxItems);
+
+/** Each order gets its own compartment: the heaviest the largest one, and the baskets are left for orders that fit them. */
+export const assignCells = (orders: readonly CartOrder[], cells: readonly CartCell[]) => {
   if (orders.length > cells.length) return undefined;
   const bySize = [...cells].sort((a, b) => b.capacityKg - a.capacityKg || a.number - b.number);
-  const byLoad = [...orders].sort((a, b) => b.loadKg - a.loadKg);
+  const smallest = bySize[bySize.length - 1];
+  const byLoad = [...orders].sort((a, b) => Number(fits(a, smallest)) - Number(fits(b, smallest)) || b.loadKg - a.loadKg);
   const result: WaveCell[] = [];
   for (const [index, entry] of byLoad.entries()) {
-    if (entry.loadKg > bySize[index].capacityKg) return undefined;
+    if (!fits(entry, bySize[index])) return undefined;
     result.push({ cell: bySize[index], order: entry.order, loadKg: entry.loadKg });
   }
   return result.sort((a, b) => a.cell.number - b.cell.number);
 };
 
-const walkStops = (orders: readonly OrderSummary[], route: PickingRoute): WaveStop[] => {
-  const totals = new Map<string, { item: LineItem; quantity: number; addonOf?: string }>();
-  for (const order of orders) {
+/** The shelves of one cart in walking order, and how much of each product goes into which compartment. */
+export const waveStops = (cells: readonly { cell: Pick<CartCell, "number">; order: OrderSummary }[], route: PickingRoute): WaveStop[] => {
+  const products = new Map<string, { item: LineItem; addonOf?: string; drops: WaveDrop[] }>();
+  for (const { cell, order } of cells) {
     for (const { key, item, addonOf } of pickLines(order)) {
-      const entry = totals.get(key);
-      if (entry) entry.quantity += Number(item.quantity) || 0;
-      else totals.set(key, { item, quantity: Number(item.quantity) || 0, addonOf });
+      let product = products.get(key);
+      if (!product) products.set(key, product = { item, addonOf, drops: [] });
+      const quantity = Number(item.quantity) || 0;
+      const drop = product.drops.find(entry => entry.cell === cell.number);
+      if (drop) drop.quantity += quantity;
+      else product.drops.push({ cell: cell.number, orderId: order.id, orderNumber: order.order_number ?? order.id, quantity });
     }
   }
-  const aggregated = [...totals.entries()].map(([key, { item, quantity, addonOf }]) => ({ ...item, id: item.id, quantity, key, addonOf }));
-  return orderItemsForPicking(aggregated, route).map(({ item, location }) => {
-    const { key, addonOf } = item as typeof aggregated[number];
+
+  const lines = [...products].map(([key, { item, addonOf, drops }]) => ({
+    ...item, key, addonOf, drops, quantity: drops.reduce((sum, drop) => sum + drop.quantity, 0),
+  }));
+  const stops = orderItemsForPicking(lines, route).map(({ item, location }) => {
+    const { key, addonOf, drops } = item as typeof lines[number];
     return {
       key,
       sku: item.sku || "",
@@ -109,70 +137,73 @@ const walkStops = (orders: readonly OrderSummary[], route: PickingRoute): WaveSt
       quantity: item.quantity,
       location,
       ...(addonOf ? { addonOf } : {}),
-      drops: [],
+      drops: drops.sort((a, b) => a.cell - b.cell),
     };
   });
+
+  // Codes outside the mapped rows (the small racks: EE501, EE508...) come last, one rack after the other.
+  const mapped = stops.filter(stop => stop.location);
+  const unmapped = stops.filter(stop => !stop.location);
+  const byCode = (stop: WaveStop) => stop.sku || "\uffff";
+  return [...mapped, ...unmapped.sort((a, b) => byCode(a).localeCompare(byCode(b), "en", { numeric: true }))];
 };
 
-/** How far the picker walks for these orders together (shelf units); orders without shelf codes add nothing. */
-const walkDistance = (orders: readonly OrderSummary[], route: PickingRoute) => {
-  if (!route.layout) return 0;
-  const shelves = new Map<string, { face: string; position: number }>();
-  for (const { location } of walkStops(orders, route)) {
-    const parts = location ? route.locationPattern.exec(location.primary)?.groups : undefined;
-    if (!parts?.face) continue;
-    const shelf = { face: parts.face.toUpperCase(), position: Number(parts.position) };
-    shelves.set(`${shelf.face}${shelf.position}`, shelf);
-  }
-  return planWarehouseWalk(route.layout, [...shelves.values()])?.distance ?? 0;
-};
+const orderShelves = (order: OrderSummary, route: PickingRoute): NeededShelf[] =>
+  order.line_items.flatMap(item => pickingLocationForSku(item.sku, route)?.primary ?? []);
 
 /**
- * The next cart: urgent orders first, the oldest first, then the waiting orders whose shelves add the
- * least walking, as many as the cart has compartments and each within its compartment's weight.
+ * The next cart, up to `size` orders: the most urgent and oldest order always goes, then the waiting orders
+ * whose shelves make the shortest walk together with it, each within a compartment's weight.
  */
 export const buildPickingWave = (
   orders: readonly OrderSummary[],
-  route: PickingRoute,
-  cells: readonly CartCell[],
+  route: PickingRoute & { cart: readonly CartCell[] },
+  size: number = route.cart.length,
 ): PickingWave => {
-  const largest = Math.max(0, ...cells.map(cell => cell.capacityKg));
-  const loads = orders.map(order => ({ order, loadKg: orderLoadKg(order), fast: isFastOrder(order) }));
-  const oversize = loads.filter(entry => entry.loadKg > largest).map(({ order, loadKg }) => ({ order, loadKg }));
-  const candidates = loads
+  const largest = Math.max(0, ...route.cart.map(cell => cell.capacityKg));
+  const loads = orders.map(order => ({ order, loadKg: orderLoadKg(order) }));
+  const oversize = loads.filter(entry => entry.loadKg > largest);
+  const waiting = loads
     .filter(entry => entry.loadKg <= largest)
+    .map(entry => ({ ...entry, smallItems: smallItems(entry.order, route), fast: isFastOrder(entry.order), shelves: orderShelves(entry.order, route) }))
     .sort((a, b) => Number(b.fast) - Number(a.fast) || a.order.date_created.localeCompare(b.order.date_created));
 
-  const chosen: typeof candidates = [];
-  if (candidates.length) chosen.push(candidates.shift()!);
-  while (chosen.length < cells.length && candidates.length) {
-    const fits = candidates.filter(entry => assignCells([...chosen, entry], cells));
-    if (!fits.length) break;
-    const pool = fits.some(entry => entry.fast) ? fits.filter(entry => entry.fast) : fits;
-    const chosenOrders = chosen.map(entry => entry.order);
-    let best = pool[0];
-    let bestDistance = Infinity;
+  type Candidate = typeof waiting[number];
+  const { layout } = route;
+  const walk = (entries: readonly Candidate[]) =>
+    (layout && warehouseWalkDistance(layout, entries.flatMap(entry => entry.shelves))) ?? 0;
+  /** The order that makes the shortest cart with these ones; on a tie, the one that waited longest. */
+  const closest = (cart: readonly Candidate[], pool: readonly Candidate[]) => {
+    let best: { entry: Candidate; distance: number } | undefined;
     for (const entry of pool) {
-      const distance = walkDistance([...chosenOrders, entry.order], route);
-      if (distance < bestDistance - 1e-8) { best = entry; bestDistance = distance; }
+      const together = [...cart, entry];
+      if (!assignCells(together, route.cart)) continue;
+      const distance = walk(together);
+      if (!best || distance < best.distance - 1e-8) best = { entry, distance };
     }
-    chosen.push(best);
-    candidates.splice(candidates.indexOf(best), 1);
+    return best;
+  };
+
+  const chosen = waiting.splice(0, 1);
+  while (chosen.length < size) {
+    const next = closest(chosen, waiting.filter(entry => entry.fast)) ?? closest(chosen, waiting);
+    if (!next) break;
+    chosen.push(...waiting.splice(waiting.indexOf(next.entry), 1));
   }
 
-  const waveCells = assignCells(chosen, cells) ?? [];
-  const stops = walkStops(waveCells.map(entry => entry.order), route);
-  const byKey = new Map(stops.map(stop => [stop.key, stop]));
-  for (const { cell, order } of waveCells) {
-    for (const { key, item } of pickLines(order)) {
-      const stop = byKey.get(key);
-      if (!stop) continue;
-      const existing = stop.drops.find(drop => drop.cell === cell.number);
-      if (existing) existing.quantity += Number(item.quantity) || 0;
-      else stop.drops.push({ cell: cell.number, orderId: order.id, orderNumber: order.order_number ?? order.id, quantity: Number(item.quantity) || 0 });
+  // Adding one order at a time can miss a better group: exchange orders of the same urgency while the walk gets shorter.
+  let distance = walk(chosen);
+  for (let improved = true; improved;) {
+    improved = false;
+    for (let index = 1; index < chosen.length; index++) {
+      const swap = closest(chosen.filter((_, other) => other !== index), waiting.filter(entry => entry.fast === chosen[index].fast));
+      if (!swap || swap.distance >= distance - 1e-8) continue;
+      waiting[waiting.indexOf(swap.entry)] = chosen[index];
+      chosen[index] = swap.entry;
+      distance = swap.distance;
+      improved = true;
     }
   }
-  for (const stop of stops) stop.drops.sort((a, b) => a.cell - b.cell);
 
-  return { cells: waveCells, stops, oversize, waiting: candidates.length };
+  return { cells: assignCells(chosen, route.cart) ?? [], oversize, waiting: waiting.length };
 };

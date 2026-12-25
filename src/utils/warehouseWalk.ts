@@ -20,7 +20,7 @@ export interface WarehouseLayout {
   walkways: readonly Walkway[];
 }
 
-interface NeededShelf {
+export interface NeededShelf {
   face: string;
   position: number;
 }
@@ -36,6 +36,27 @@ interface Move {
   turn?: LocatedShelf;
 }
 
+/** How a circuit meets a walkway: it walks all of it, or passes one of its ends, both, or none. */
+type Access = "crossed" | "both" | "from" | "to" | "none";
+
+interface Circuit {
+  length: number;
+  moves: Move[];
+  access: Access[];
+}
+
+interface CompiledLayout {
+  adjacent: ReadonlyMap<string, number[]>;
+  circuits: Circuit[];
+}
+
+/** Into the aisle from its start up to `near`, and from its end back to `far`. */
+interface ReturnTrips {
+  distance: number;
+  near?: LocatedShelf;
+  far?: LocatedShelf;
+}
+
 const EPSILON = 1e-8;
 const SEARCH_LIMIT = 100_000;
 
@@ -43,16 +64,20 @@ const otherEnd = (walkway: Walkway, from: string) => from === walkway.from ? wal
 
 const locateShelves = (walkways: readonly Walkway[], shelves: readonly NeededShelf[]) => {
   const located = walkways.map((): LocatedShelf[] => []);
-  for (const [index, shelf] of shelves.entries()) {
-    const matches = walkways.flatMap((walkway, walkwayIndex) => (walkway.shelves ?? [])
-      .filter(range => range.faces.includes(shelf.face)
-        && shelf.position >= range.firstPosition && shelf.position <= range.lastPosition)
-      .map(range => ({ range, walkwayIndex })));
+  for (const [index, { face, position }] of shelves.entries()) {
+    const ranges = walkways.flatMap((walkway, walkwayIndex) => (walkway.shelves ?? [])
+      .filter(range => range.faces.includes(face))
+      .map(range => ({
+        range, walkwayIndex, beyond: Math.max(range.firstPosition - position, position - range.lastPosition, 0),
+      })));
+    // A shelf added past the mapped end of its row is visited at that end, so one new code never spoils the walk.
+    const nearest = Math.min(...ranges.map(({ beyond }) => beyond));
+    const matches = ranges.filter(({ beyond }) => beyond === nearest);
     if (matches.length !== 1) return undefined;
 
     const { range, walkwayIndex } = matches[0];
     const span = range.lastPosition - range.firstPosition;
-    const progress = span ? (shelf.position - range.firstPosition) / span : 0;
+    const progress = span ? Math.min(1, Math.max(0, (position - range.firstPosition) / span)) : 0;
     const distance = range.firstDistance + progress * (range.lastDistance - range.firstDistance);
     located[walkwayIndex].push({ index, distance });
   }
@@ -75,17 +100,19 @@ const fullCircuit = (layout: WarehouseLayout, adjacent: ReadonlyMap<string, numb
   return remaining.some(Boolean) ? undefined : moves.reverse();
 };
 
-const excursions = (walkway: Walkway, stops: readonly LocatedShelf[], reached: ReadonlySet<string>) => {
-  let best: { distance: number; near?: LocatedShelf; far?: LocatedShelf } | undefined;
-  for (let split = 0; split <= stops.length; split++) {
+/** The shortest return trips into an aisle that is not walked through, by the ends the picker can enter it from. */
+const returnTrips = (walkway: Walkway, stops: readonly LocatedShelf[]): Record<Exclude<Access, "crossed">, ReturnTrips> => {
+  const upTo = (split: number): ReturnTrips => {
     const near = stops[split - 1];
     const far = stops[split];
-    if ((near && !reached.has(walkway.from)) || (far && !reached.has(walkway.to))) continue;
-
-    const distance = 2 * ((near?.distance ?? 0) + (far ? walkway.length - far.distance : 0));
-    if (!best || distance < best.distance) best = { distance, near, far };
+    return { near, far, distance: 2 * ((near?.distance ?? 0) + (far ? walkway.length - far.distance : 0)) };
+  };
+  let both = upTo(0);
+  for (let split = 1; split <= stops.length; split++) {
+    const trips = upTo(split);
+    if (trips.distance < both.distance) both = trips;
   }
-  return best;
+  return { both, from: upTo(stops.length), to: upTo(0), none: { distance: stops.length ? Infinity : 0 } };
 };
 
 const tracePickingOrder = (
@@ -142,8 +169,11 @@ const tracePickingOrder = (
   return { order: [...order], entrance };
 };
 
-export const planWarehouseWalk = (layout: WarehouseLayout, shelves: readonly NeededShelf[]) => {
-  if (!shelves.length) return undefined;
+/**
+ * The walks through full aisles that a layout allows, worked out once. A shortest closed walk uses a link
+ * at most twice, and full crossings have even degree at every junction.
+ */
+const compileLayout = (layout: WarehouseLayout): CompiledLayout | undefined => {
   const { walkways } = layout;
   const adjacent = new Map<string, number[]>();
   for (const [index, walkway] of walkways.entries()) {
@@ -163,59 +193,28 @@ export const planWarehouseWalk = (layout: WarehouseLayout, shelves: readonly Nee
     }
   }
   if (!adjacent.has(layout.station)) return undefined;
-  const stops = locateShelves(walkways, shelves);
-  if (!stops) return undefined;
 
-  let best: (ReturnType<typeof tracePickingOrder> & { distance: number }) | undefined;
-  let examined = 0;
+  const circuits: Circuit[] = [];
   const crossings = walkways.map(() => 0);
   const odd = new Set<string>();
   const flip = (node: string) => { if (!odd.delete(node)) odd.add(node); };
+  let examined = 0;
 
-  const consider = (fullDistance: number) => {
-    const circuit = fullCircuit(layout, adjacent, crossings);
-    if (!circuit) return;
-    const reached = new Set([layout.station, ...circuit.map(move => move.from)]);
-    const detours = new Map<string, Move[]>();
-    let distance = fullDistance;
-    const addDetour = (walkway: number, from: string, turn?: LocatedShelf) => {
-      if (!turn) return;
-      const list = detours.get(from) ?? [];
-      const move = { walkway, from, turn };
-      if (walkways[walkway].aisle === layout.preferredAisle) list.unshift(move);
-      else list.push(move);
-      detours.set(from, list);
-    };
-    for (const [index, walkway] of walkways.entries()) {
-      if (crossings[index] || !stops[index].length) continue;
-      const visit = excursions(walkway, stops[index], reached);
-      if (!visit) return;
-      distance += visit.distance;
-      if (best && distance > best.distance + EPSILON) return;
-      addDetour(index, walkway.from, visit.near);
-      addDetour(index, walkway.to, visit.far);
-    }
-
-    const reverse = [...circuit].reverse().map(move => ({ ...move, from: otherEnd(walkways[move.walkway], move.from) }));
-    for (const path of [circuit, reverse]) {
-      const route = tracePickingOrder(layout, adjacent, path, detours, stops);
-      if (route.order.length !== shelves.length) continue;
-      const prefersRoute = layout.preferredAisle && route.entrance === layout.preferredAisle
-        && best?.entrance !== layout.preferredAisle;
-      if (!best || distance < best.distance - EPSILON || prefersRoute) best = { ...route, distance };
-    }
-  };
-
-  // A shortest closed walk uses a link at most twice. Full crossings have even degree at every
-  // junction. A segment left uncrossed is served by a return trip from one or both reachable ends.
-  const search = (index: number, distance: number) => {
-    if (++examined > SEARCH_LIMIT || (best && distance > best.distance + EPSILON)) return;
+  const search = (index: number, length: number) => {
+    if (++examined > SEARCH_LIMIT) return;
     if (index === walkways.length) {
-      consider(distance);
+      const moves = fullCircuit(layout, adjacent, crossings);
+      if (!moves) return;
+      const reached = new Set([layout.station, ...moves.map(move => move.from)]);
+      circuits.push({
+        length, moves,
+        access: walkways.map(({ from, to }, walkway) => crossings[walkway] ? "crossed"
+          : reached.has(from) ? (reached.has(to) ? "both" : "from") : reached.has(to) ? "to" : "none"),
+      });
       return;
     }
 
-    const { from, to, length } = walkways[index];
+    const { from, to, length: walkwayLength } = walkways[index];
     const fromEdges = adjacent.get(from)!;
     const toEdges = adjacent.get(to)!;
     const lastAtFrom = fromEdges[fromEdges.length - 1] === index;
@@ -224,12 +223,81 @@ export const planWarehouseWalk = (layout: WarehouseLayout, shelves: readonly Nee
       crossings[index] = count;
       if (count === 1) { flip(from); flip(to); }
       if (!(lastAtFrom && odd.has(from)) && !(lastAtTo && odd.has(to))) {
-        search(index + 1, distance + count * length);
+        search(index + 1, length + count * walkwayLength);
       }
       if (count === 1) { flip(from); flip(to); }
     }
+    crossings[index] = 0;
   };
-
   search(0, 0);
-  return examined <= SEARCH_LIMIT ? best : undefined;
+  // Shortest first: once a full circuit alone is longer than the best walk, the rest cannot win.
+  return examined > SEARCH_LIMIT ? undefined : { adjacent, circuits: circuits.sort((a, b) => a.length - b.length) };
+};
+
+const compiledLayouts = new WeakMap<WarehouseLayout, { value: CompiledLayout | undefined }>();
+const compiled = (layout: WarehouseLayout) => {
+  let entry = compiledLayouts.get(layout);
+  if (!entry) compiledLayouts.set(layout, entry = { value: compileLayout(layout) });
+  return entry.value;
+};
+
+/** The shortest walks for these shelves: every circuit that ties for the shortest total distance. */
+const shortestWalks = (layout: WarehouseLayout, circuits: readonly Circuit[], stops: readonly LocatedShelf[][]) => {
+  const detours = layout.walkways.map((walkway, index) => returnTrips(walkway, stops[index]));
+  let distance = Infinity;
+  let ties: Circuit[] = [];
+  for (const circuit of circuits) {
+    if (circuit.length > distance + EPSILON) break;
+    let total = circuit.length;
+    for (const [index, access] of circuit.access.entries()) {
+      if (access !== "crossed") total += detours[index][access].distance;
+    }
+    if (total < distance - EPSILON) { distance = total; ties = [circuit]; }
+    else if (total <= distance + EPSILON) ties.push(circuit);
+  }
+  return { distance, ties, detours };
+};
+
+/** How far the picker walks from the station past all these shelves and back; undefined when the layout cannot tell. */
+export const warehouseWalkDistance = (layout: WarehouseLayout, shelves: readonly NeededShelf[]) => {
+  const circuits = compiled(layout)?.circuits;
+  const stops = circuits && locateShelves(layout.walkways, shelves);
+  if (!stops) return undefined;
+  const { distance } = shortestWalks(layout, circuits, stops);
+  return Number.isFinite(distance) ? distance : undefined;
+};
+
+export const planWarehouseWalk = (layout: WarehouseLayout, shelves: readonly NeededShelf[]) => {
+  const plan = shelves.length ? compiled(layout) : undefined;
+  const stops = plan && locateShelves(layout.walkways, shelves);
+  if (!stops) return undefined;
+  const { walkways, preferredAisle } = layout;
+  const { distance, ties, detours } = shortestWalks(layout, plan.circuits, stops);
+  if (!Number.isFinite(distance)) return undefined;
+
+  let best: ReturnType<typeof tracePickingOrder> | undefined;
+  for (const { moves, access } of ties) {
+    const trips = new Map<string, Move[]>();
+    const addTrip = (walkway: number, from: string, turn?: LocatedShelf) => {
+      if (!turn) return;
+      const list = trips.get(from) ?? [];
+      const move = { walkway, from, turn };
+      if (walkways[walkway].aisle === preferredAisle) list.unshift(move);
+      else list.push(move);
+      trips.set(from, list);
+    };
+    for (const [index, reach] of access.entries()) {
+      if (reach === "crossed") continue;
+      addTrip(index, walkways[index].from, detours[index][reach].near);
+      addTrip(index, walkways[index].to, detours[index][reach].far);
+    }
+
+    const reverse = [...moves].reverse().map(move => ({ ...move, from: otherEnd(walkways[move.walkway], move.from) }));
+    for (const path of [moves, reverse]) {
+      const route = tracePickingOrder(layout, plan.adjacent, path, trips, stops);
+      if (route.order.length !== shelves.length) continue;
+      if (!best || (preferredAisle && route.entrance === preferredAisle && best.entrance !== preferredAisle)) best = route;
+    }
+  }
+  return best && { ...best, distance };
 };
